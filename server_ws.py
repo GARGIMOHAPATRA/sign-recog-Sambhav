@@ -87,11 +87,12 @@ async def ws_recognize(ws: WebSocket):
         # Dedicated recognizer per WebSocket connection keeps rolling buffers isolated
         recognizer = SignRecognizer(
             conf_threshold=CONF_THRESHOLD,
-            smooth_window=3,
+            smooth_window=2,
             cooldown_sec=COOLDOWN_SECONDS,
             infer_stride=1,
             max_width=640,
             ort_threads=4,
+            preprocess_mode="normal",
         )
     except FileNotFoundError as e:
         await ws.send_json({"error": str(e)})

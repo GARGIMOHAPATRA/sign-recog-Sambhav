@@ -104,7 +104,7 @@ class SignRecognizer:
         max_width: int = 640,
         complexity: int = MP_MODEL_COMPLEXITY,
         ort_threads: int = 4,
-        preprocess_mode: str = "bg_isolate",
+        preprocess_mode: str = "normal",
     ):
         if not Path(model_path).exists():
             raise FileNotFoundError(
@@ -125,6 +125,7 @@ class SignRecognizer:
         self.cooldown_sec = float(cooldown_sec)
         self.motion_threshold = float(motion_threshold)
         self.max_width = int(max_width)
+        self._complexity = complexity
         self.preprocessor = FramePreprocessor(PreprocessConfig(mode=preprocess_mode))
 
         # ONNX Runtime session (100% offline CPU)
@@ -137,20 +138,13 @@ class SignRecognizer:
         self.input_name = self.session.get_inputs()[0].name
 
         # MediaPipe Holistic (runs fully offline via bundled TFLite models)
+        # Keep enable_segmentation=False in "normal" mode for maximum speed & exact training match!
         import mediapipe as mp
 
         self.mp_holistic = mp.solutions.holistic
         self.mp_draw = mp.solutions.drawing_utils
-        self.holistic = self.mp_holistic.Holistic(
-            static_image_mode=False,
-            model_complexity=complexity,
-            smooth_landmarks=True,
-            enable_segmentation=True,
-            smooth_segmentation=True,
-            refine_face_landmarks=False,
-            min_detection_confidence=MP_MIN_DET_CONF,
-            min_tracking_confidence=MP_MIN_TRACK_CONF,
-        )
+        self._seg_enabled = preprocess_mode != "normal"
+        self.holistic = self._build_holistic(self._seg_enabled)
 
         # Streaming state
         self.norm_state = NormalizationState()
@@ -163,13 +157,35 @@ class SignRecognizer:
         self.transcript: List[Dict[str, object]] = []
         self.last_event = RecognitionEvent(preprocess_mode=self.preprocessor.cfg.mode)
 
+    def _build_holistic(self, enable_seg: bool):
+        return self.mp_holistic.Holistic(
+            static_image_mode=False,
+            model_complexity=self._complexity,
+            smooth_landmarks=True,
+            enable_segmentation=enable_seg,
+            smooth_segmentation=enable_seg,
+            refine_face_landmarks=False,
+            min_detection_confidence=MP_MIN_DET_CONF,
+            min_tracking_confidence=MP_MIN_TRACK_CONF,
+        )
+
     def set_preprocess_mode(self, mode: str) -> str:
-        return self.preprocessor.set_mode(mode)
+        active = self.preprocessor.set_mode(mode)
+        need_seg = active != "normal"
+        if need_seg != self._seg_enabled:
+            try:
+                self.holistic.close()
+            except Exception:
+                pass
+            self._seg_enabled = need_seg
+            self.preprocessor.reset()
+            self.holistic = self._build_holistic(need_seg)
+        return active
 
     def cycle_preprocess_mode(self) -> str:
         cur = self.preprocessor.cfg.mode
         idx = VALID_MODES.index(cur) if cur in VALID_MODES else 0
-        return self.preprocessor.set_mode(VALID_MODES[(idx + 1) % len(VALID_MODES)])
+        return self.set_preprocess_mode(VALID_MODES[(idx + 1) % len(VALID_MODES)])
 
     def reset_stream(self) -> None:
         self.norm_state.reset()
@@ -213,7 +229,7 @@ class SignRecognizer:
         rgb = cv2.cvtColor(proc_bgr, cv2.COLOR_BGR2RGB)
         rgb.flags.writeable = False
         results = self.holistic.process(rgb)
-        if self.preprocessor.cfg.mode != "normal":
+        if self._seg_enabled:
             self.preprocessor.update_segmentation_mask(results)
 
         feat = extract_frame_features(results, self.norm_state)
@@ -221,7 +237,7 @@ class SignRecognizer:
         self.frame_idx += 1
 
         # Reuse previous prediction between stride frames for max FPS
-        if self.frame_idx % self.infer_stride != 0 and len(self.buffer) >= 12:
+        if self.frame_idx % self.infer_stride != 0 and len(self.buffer) >= 8:
             ev = RecognitionEvent(**self.last_event.__dict__)
             ev.emitted_label = None
             ev.transcript = list(self.transcript[-30:])
@@ -229,7 +245,7 @@ class SignRecognizer:
             return ev, results
 
         seq = np.stack(self.buffer, axis=0).astype(np.float32)
-        h_ratio = hands_present_ratio(seq, last_n=10)
+        h_ratio = hands_present_ratio(seq, last_n=6)
         motion_e = compute_motion_energy(seq)
         buf_fill = min(1.0, len(self.buffer) / float(self.seq_len))
 
@@ -241,11 +257,14 @@ class SignRecognizer:
             preprocess_mode=self.preprocessor.cfg.mode,
         )
 
-        # Gate 1: No hands visible -> idle state & clear latch after MAX_IDLE_SECONDS
-        if h_ratio < 0.2 or len(self.buffer) < 12:
+        # Gate 1: No hands visible -> idle state with gentle confidence decay so meter rises/falls live
+        if h_ratio < 0.16 or len(self.buffer) < 8:
             if now - self.last_active_time > MAX_IDLE_SECONDS:
                 self.prob_hist.clear()
                 self.last_emit_label = None
+            elif self.last_event.confidence > 0.05:
+                ev.current_label = self.last_event.current_label
+                ev.confidence = float(self.last_event.confidence * 0.65)
             ev.state = "idle"
             self.last_event = ev
             return ev, results

@@ -91,13 +91,13 @@ VEL_INDICES_START_B = OFF_FACE_RATIOS                # 395..419 (face ratios + g
 VEL_INDICES_END_B = OFF_PRESENCE
 MODEL_FEAT_DIM = BASE_FEAT_DIM + VEL_INDICES_END_A + (VEL_INDICES_END_B - VEL_INDICES_START_B)  # 756
 
-# Real-time inference defaults
-INFER_STRIDE_FRAMES = 2         # Run ONNX every N captured frames (fast & responsive)
-SMOOTH_WINDOW = 5               # Moving average over last N probability vectors
-CONF_THRESHOLD = 0.58           # Minimum smoothed confidence to accept a sign
-MOTION_ENERGY_THRESHOLD = 0.008 # Ignore static neutral rest poses unless hands are raised
-COOLDOWN_SECONDS = 1.1          # Prevent duplicate emission of the same sign immediately
-MAX_IDLE_SECONDS = 1.2          # Clear active sign latch when hands drop/stop
+# Real-time inference defaults (tuned for instant 1-sign responsiveness)
+INFER_STRIDE_FRAMES = 1         # Infer every frame for immediate reaction & smooth % meter
+SMOOTH_WINDOW = 2               # Light smoothing reacts on the 1st sign without lag
+CONF_THRESHOLD = 0.48           # Responsive threshold for live continuous signing
+MOTION_ENERGY_THRESHOLD = 0.006 # Detect repeated signs reliably
+COOLDOWN_SECONDS = 0.75         # Prevent duplicate spam while staying fast
+MAX_IDLE_SECONDS = 0.9          # Reset latch cleanly between signs
 
 # ONNX / model artifact paths
 MODEL_ONNX_PATH = MODELS_DIR / "sign_model.onnx"

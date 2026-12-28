@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sambhav — Offline ISL WebRTC + Sign Recognition</title>
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -12,11 +12,11 @@
     <div class="controls">
       <input id="roomInput" type="text" value="room-1" placeholder="Room ID" />
       <input id="wsInput" type="text" placeholder="ws://127.0.0.1:8765/ws/recognize" />
-      <select id="preprocessSelect" title="Background / Edge preprocessing mode">
-        <option value="bg_isolate" selected>BG Isolate (Crowded Env)</option>
+      <select id="preprocessSelect" title="Optional background / edge mode (Normal RGB is fastest & most accurate)">
+        <option value="normal" selected>Normal RGB (Best Accuracy)</option>
+        <option value="bg_isolate">BG Isolate (Crowded Env)</option>
         <option value="gray_edge">Grayscale + Edge Boost</option>
         <option value="edge_view">Edge Preview + BG Isolate</option>
-        <option value="normal">Normal RGB</option>
       </select>
       <button id="btnSolo" class="btn primary">Start Solo Recognition</button>
       <button id="btnCall" class="btn accent">Join WebRTC Call</button>
@@ -40,8 +40,8 @@
         <div>Latency: <strong id="localMs">0 ms</strong></div>
         <div>
           <label>Threshold
-            <input id="threshSlider" type="range" min="0.35" max="0.90" step="0.01" value="0.58" />
-            <span id="threshVal">0.58</span>
+            <input id="threshSlider" type="range" min="0.30" max="0.90" step="0.01" value="0.48" />
+            <span id="threshVal">0.48</span>
           </label>
         </div>
       </div>
@@ -89,6 +89,6 @@
   </section>
 
   <canvas id="captureCanvas" width="640" height="480" hidden></canvas>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

@@ -26,7 +26,7 @@ VALID_MODES = ("normal", "bg_isolate", "gray_edge", "edge_view")
 
 @dataclass
 class PreprocessConfig:
-    mode: str = "bg_isolate"
+    mode: str = "normal"
     blur_ksize: int = 5              # Odd Gaussian kernel for noise reduction
     canny_sigma: float = 0.33        # Auto-Canny threshold spread around median intensity
     clahe_clip: float = 2.0          # Gentle adaptive contrast limit for uneven lighting

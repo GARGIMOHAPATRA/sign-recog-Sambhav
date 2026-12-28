@@ -91,8 +91,8 @@ def main():
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--threshold", type=float, default=CONF_THRESHOLD)
     parser.add_argument("--cooldown", type=float, default=COOLDOWN_SECONDS)
-    parser.add_argument("--mode", choices=VALID_MODES, default="bg_isolate",
-                        help="Preprocessing mode: bg_isolate | gray_edge | edge_view | normal")
+    parser.add_argument("--mode", choices=VALID_MODES, default="normal",
+                        help="Preprocessing mode: normal (default, fastest/best) | bg_isolate | gray_edge | edge_view")
     parser.add_argument("--no-tts", action="store_true", help="Start with speech muted")
     parser.add_argument("--sentence-tts", action="store_true", help="Speak complete phrases after a pause")
     parser.add_argument("--no-draw", action="store_true")
