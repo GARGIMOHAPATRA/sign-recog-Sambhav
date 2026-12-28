@@ -125,9 +125,8 @@ class FramePreprocessor:
         fg = self._get_fg_mask(h, w)
 
         if mode in ("bg_isolate", "edge_view"):
-            # Adaptive lighting normalization + background suppression (keeps skin cues intact!)
-            lit = self._apply_clahe_luma(frame_bgr)
-            return self.suppress_background(lit, fg)
+            # Suppress crowded background WITHOUT distorting natural skin color/lighting
+            return self.suppress_background(frame_bgr, fg)
 
         # mode == "gray_edge": denoised CLAHE grayscale + subtle Canny edge boost, foreground-masked
         norm_gray, edges = self.compute_gray_and_edges(frame_bgr)

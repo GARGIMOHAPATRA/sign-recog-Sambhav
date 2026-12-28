@@ -52,6 +52,56 @@
     el.className = 'badge ' + (cls || '');
   }
 
+  const HAND_CONN = [
+    [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+    [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17],
+  ];
+  const POSE_CONN = [[0,1],[0,2],[2,4],[1,3],[3,5],[0,6],[1,7],[6,7]];
+  const lmCanvas = $('landmarkCanvas');
+  const lmCtx = lmCanvas ? lmCanvas.getContext('2d') : null;
+
+  function drawLandmarksOverlay(lm) {
+    if (!lmCanvas || !lmCtx) return;
+    const vw = localVideo.videoWidth || 640;
+    const vh = localVideo.videoHeight || 480;
+    if (lmCanvas.width !== vw || lmCanvas.height !== vh) {
+      lmCanvas.width = vw;
+      lmCanvas.height = vh;
+    }
+    lmCtx.clearRect(0, 0, vw, vh);
+    const pill = (id, on) => { const el = $(id); if (el) el.className = on ? 'pill on' : 'pill'; };
+    if (!lm) {
+      pill('pillPose', false); pill('pillLH', false); pill('pillRH', false); pill('pillFace', false);
+      return;
+    }
+    pill('pillPose', !!lm.pose);
+    pill('pillLH', !!lm.lh);
+    pill('pillRH', !!lm.rh);
+    pill('pillFace', !!lm.face);
+
+    const drawSkel = (pts, conns, lineCol, dotCol, lw) => {
+      if (!pts) return;
+      lmCtx.strokeStyle = lineCol;
+      lmCtx.lineWidth = lw;
+      lmCtx.beginPath();
+      for (const [a, b] of conns) {
+        if (!pts[a] || !pts[b]) continue;
+        lmCtx.moveTo(pts[a][0] * vw, pts[a][1] * vh);
+        lmCtx.lineTo(pts[b][0] * vw, pts[b][1] * vh);
+      }
+      lmCtx.stroke();
+      lmCtx.fillStyle = dotCol;
+      for (const p of pts) {
+        lmCtx.beginPath();
+        lmCtx.arc(p[0] * vw, p[1] * vh, 3.2, 0, Math.PI * 2);
+        lmCtx.fill();
+      }
+    };
+    drawSkel(lm.pose, POSE_CONN, '#f5c542', '#ffd966', 2);
+    drawSkel(lm.lh, HAND_CONN, '#b9ffd0', '#22e078', 2);
+    drawSkel(lm.rh, HAND_CONN, '#cce0ff', '#3b9eff', 2);
+  }
+
   function cleanLabel(label) {
     return String(label || '').replace(/_/g, ' ').trim();
   }
@@ -195,6 +245,8 @@
         return;
       }
       if (data.type !== 'prediction') return;
+
+      drawLandmarksOverlay(data.landmarks);
 
       const pct = Math.round((data.confidence || 0) * 100);
       localLabel.textContent = data.current_label || '—';

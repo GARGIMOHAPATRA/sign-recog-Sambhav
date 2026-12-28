@@ -21,9 +21,9 @@ MAX_FRAMES_PER_CLIP = 96        # Cap ~8s @ 12fps
 MAX_INTERP_GAP = 6              # Linearly interpolate short MediaPipe dropouts (<=6 frames)
 
 # MediaPipe Holistic extraction settings
-MP_MODEL_COMPLEXITY = 1         # 1 = accurate hands/pose; good balance on 12-thread CPU
+MP_MODEL_COMPLEXITY = 1         # 1 = accurate hands/pose; good balance on CPU
 MP_MIN_DET_CONF = 0.5
-MP_MIN_TRACK_CONF = 0.5
+MP_MIN_TRACK_CONF = 0.35        # Keep both hands locked through fast motion & crowds
 
 # Sequence windowing for training & real-time inference
 SEQ_LEN = 48                    # ~3.2s window at 15fps (resampled from active portion of clip)
@@ -91,13 +91,13 @@ VEL_INDICES_START_B = OFF_FACE_RATIOS                # 395..419 (face ratios + g
 VEL_INDICES_END_B = OFF_PRESENCE
 MODEL_FEAT_DIM = BASE_FEAT_DIM + VEL_INDICES_END_A + (VEL_INDICES_END_B - VEL_INDICES_START_B)  # 756
 
-# Real-time inference defaults (tuned for instant 1-sign responsiveness)
-INFER_STRIDE_FRAMES = 1         # Infer every frame for immediate reaction & smooth % meter
-SMOOTH_WINDOW = 2               # Light smoothing reacts on the 1st sign without lag
-CONF_THRESHOLD = 0.48           # Responsive threshold for live continuous signing
-MOTION_ENERGY_THRESHOLD = 0.006 # Detect repeated signs reliably
-COOLDOWN_SECONDS = 0.75         # Prevent duplicate spam while staying fast
-MAX_IDLE_SECONDS = 0.9          # Reset latch cleanly between signs
+# Real-time inference defaults (accurate first-version thresholds + fast stride=1)
+INFER_STRIDE_FRAMES = 1         # Infer every frame for fast reaction
+SMOOTH_WINDOW = 4               # Stable smoothing matching the accurate first version
+CONF_THRESHOLD = 0.56           # Prevents false mid-sign triggers while locking fast
+MOTION_ENERGY_THRESHOLD = 0.007 # Reliable repeated-sign gating
+COOLDOWN_SECONDS = 1.0          # Avoid duplicate spam of the same sign
+MAX_IDLE_SECONDS = 1.1          # Clean reset between signs
 
 # ONNX / model artifact paths
 MODEL_ONNX_PATH = MODELS_DIR / "sign_model.onnx"

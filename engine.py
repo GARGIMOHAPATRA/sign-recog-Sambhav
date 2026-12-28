@@ -323,15 +323,64 @@ class SignRecognizer:
         return ev, results
 
     def draw_landmarks(self, frame_bgr: np.ndarray, results) -> np.ndarray:
-        """Draw clean upper-body pose & hand skeletons on frame."""
+        """Draw crisp upper-body pose & both left/right hand skeletons clearly on screen."""
         if results is None:
             return frame_bgr
+        h, w = frame_bgr.shape[:2]
+
+        # Upper-body pose skeleton (shoulders, elbows, wrists, torso) in bright cyan-blue
+        if results.pose_landmarks:
+            pts = results.pose_landmarks.landmark
+            pose_edges = [
+                (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
+                (11, 23), (12, 24), (23, 24),
+            ]
+            for a, b in pose_edges:
+                pa, pb = pts[a], pts[b]
+                if getattr(pa, "visibility", 1.0) > 0.35 and getattr(pb, "visibility", 1.0) > 0.35:
+                    cv2.line(
+                        frame_bgr,
+                        (int(pa.x * w), int(pa.y * h)),
+                        (int(pb.x * w), int(pb.y * h)),
+                        (255, 190, 60),
+                        2,
+                        cv2.LINE_AA,
+                    )
+
+        lh_pt_spec = self.mp_draw.DrawingSpec(color=(60, 240, 120), thickness=2, circle_radius=3)
+        lh_ln_spec = self.mp_draw.DrawingSpec(color=(220, 255, 220), thickness=2, circle_radius=2)
+        rh_pt_spec = self.mp_draw.DrawingSpec(color=(60, 140, 255), thickness=2, circle_radius=3)
+        rh_ln_spec = self.mp_draw.DrawingSpec(color=(220, 235, 255), thickness=2, circle_radius=2)
+
         if results.left_hand_landmarks:
             self.mp_draw.draw_landmarks(
-                frame_bgr, results.left_hand_landmarks, self.mp_holistic.HAND_CONNECTIONS
+                frame_bgr, results.left_hand_landmarks, self.mp_holistic.HAND_CONNECTIONS,
+                lh_pt_spec, lh_ln_spec,
             )
         if results.right_hand_landmarks:
             self.mp_draw.draw_landmarks(
-                frame_bgr, results.right_hand_landmarks, self.mp_holistic.HAND_CONNECTIONS
+                frame_bgr, results.right_hand_landmarks, self.mp_holistic.HAND_CONNECTIONS,
+                rh_pt_spec, rh_ln_spec,
             )
         return frame_bgr
+
+
+def serialize_overlay(results) -> dict:
+    """Return compact normalized coordinates for live WebRTC canvas landmark rendering."""
+    if results is None:
+        return {"pose": None, "lh": None, "rh": None, "face": False}
+
+    def _pts(lms, indices=None):
+        if not lms:
+            return None
+        arr = lms.landmark
+        if indices is not None:
+            return [[round(arr[i].x, 3), round(arr[i].y, 3)] for i in indices]
+        return [[round(p.x, 3), round(p.y, 3)] for p in arr]
+
+    return {
+        "pose": _pts(results.pose_landmarks, (11, 12, 13, 14, 15, 16, 23, 24)),
+        "lh": _pts(results.left_hand_landmarks),
+        "rh": _pts(results.right_hand_landmarks),
+        "face": bool(results.face_landmarks),
+    }

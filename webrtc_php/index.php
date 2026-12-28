@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sambhav — Offline ISL WebRTC + Sign Recognition</title>
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <header class="topbar">
@@ -28,10 +28,17 @@
     <section class="video-card">
       <div class="card-head">
         <span>Your Camera (Local)</span>
+        <span id="trackPills" class="pills">
+          <span id="pillPose" class="pill">Pose</span>
+          <span id="pillLH" class="pill">LH</span>
+          <span id="pillRH" class="pill">RH</span>
+          <span id="pillFace" class="pill">Face</span>
+        </span>
         <span id="wsBadge" class="badge">AI: Disconnected</span>
       </div>
       <div class="video-wrap">
         <video id="localVideo" autoplay playsinline muted></video>
+        <canvas id="landmarkCanvas" class="landmark-overlay"></canvas>
         <div id="localOverlay" class="caption-overlay">Start camera to recognize ISL signs</div>
       </div>
       <div class="stats-row">
@@ -40,8 +47,8 @@
         <div>Latency: <strong id="localMs">0 ms</strong></div>
         <div>
           <label>Threshold
-            <input id="threshSlider" type="range" min="0.30" max="0.90" step="0.01" value="0.48" />
-            <span id="threshVal">0.48</span>
+            <input id="threshSlider" type="range" min="0.30" max="0.90" step="0.01" value="0.56" />
+            <span id="threshVal">0.56</span>
           </label>
         </div>
       </div>
@@ -89,6 +96,6 @@
   </section>
 
   <canvas id="captureCanvas" width="640" height="480" hidden></canvas>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

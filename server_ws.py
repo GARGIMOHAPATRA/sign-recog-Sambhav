@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from config import CONF_THRESHOLD, COOLDOWN_SECONDS, LABELS_PATH, META_PATH, MODEL_ONNX_PATH
-from engine import SignRecognizer
+from engine import SignRecognizer, serialize_overlay
 
 app = FastAPI(title="ISL Offline Sign Recognition Server", version="1.0.0")
 
@@ -87,7 +87,7 @@ async def ws_recognize(ws: WebSocket):
         # Dedicated recognizer per WebSocket connection keeps rolling buffers isolated
         recognizer = SignRecognizer(
             conf_threshold=CONF_THRESHOLD,
-            smooth_window=2,
+            smooth_window=4,
             cooldown_sec=COOLDOWN_SECONDS,
             infer_stride=1,
             max_width=640,
@@ -171,9 +171,10 @@ async def ws_recognize(ws: WebSocket):
                 continue
 
             # Offload CPU inference to threadpool so async event loop stays snappy
-            ev, _ = await asyncio.to_thread(recognizer.process_frame, frame)
+            ev, mp_res = await asyncio.to_thread(recognizer.process_frame, frame)
             payload = ev.to_dict()
             payload["type"] = "prediction"
+            payload["landmarks"] = serialize_overlay(mp_res)
             await ws.send_json(payload)
 
     except WebSocketDisconnect:
