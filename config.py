@@ -20,14 +20,14 @@ MAX_FRAME_WIDTH = 480           # Clean hand/face resolution while reducing Holi
 MAX_FRAMES_PER_CLIP = 96        # Cap ~8s @ 12fps
 MAX_INTERP_GAP = 6              # Linearly interpolate short MediaPipe dropouts (<=6 frames)
 
-# MediaPipe Holistic extraction settings
-MP_MODEL_COMPLEXITY = 1         # 1 = accurate hands/pose; good balance on CPU
+# MediaPipe Holistic extraction settings (exact match to training extraction)
+MP_MODEL_COMPLEXITY = 1
 MP_MIN_DET_CONF = 0.5
-MP_MIN_TRACK_CONF = 0.35        # Keep both hands locked through fast motion & crowds
+MP_MIN_TRACK_CONF = 0.5
 
 # Sequence windowing for training & real-time inference
-SEQ_LEN = 48                    # Model input length (resampled cleanly from active buffer)
-INFER_BUFFER_FRAMES = 28        # Fast rolling window (~1.8s) so old signs flush out quickly!
+SEQ_LEN = 48                    # Exact match to trained model window
+INFER_BUFFER_FRAMES = 48        # Exact original working rolling window
 IDLE_CLASS_NAME = "__IDLE__"    # Optional idle/no-sign gating
 
 # Upper-body MediaPipe Pose indices (21 landmarks; excludes lower body/legs)
@@ -91,13 +91,13 @@ VEL_INDICES_START_B = OFF_FACE_RATIOS                # 395..419 (face ratios + g
 VEL_INDICES_END_B = OFF_PRESENCE
 MODEL_FEAT_DIM = BASE_FEAT_DIM + VEL_INDICES_END_A + (VEL_INDICES_END_B - VEL_INDICES_START_B)  # 756
 
-# Real-time inference defaults (fast, smooth, responsive)
-INFER_STRIDE_FRAMES = 2         # Smooth MediaPipe hands every frame; run ONNX every 2nd frame
-SMOOTH_WINDOW = 3               # Fast weighted smoothing without sluggish lag
-CONF_THRESHOLD = 0.42           # Speaks/locks signs cleanly without waiting for 56%+
-MOTION_ENERGY_THRESHOLD = 0.006 # Reliable repeated-sign gating
-COOLDOWN_SECONDS = 0.9          # Prevent duplicate spam while staying responsive
-MAX_IDLE_SECONDS = 0.55         # Flush old sign quickly when hands lower/pause
+# Real-time inference defaults (exact proven baseline + clean 0.50 threshold)
+INFER_STRIDE_FRAMES = 2         # Smooth hands every frame; ONNX every 2nd frame
+SMOOTH_WINDOW = 5               # Proven original moving average stability
+CONF_THRESHOLD = 0.50           # Balanced threshold (adjustable live in WebRTC slider)
+MOTION_ENERGY_THRESHOLD = 0.008 # Proven original repeated-sign gating
+COOLDOWN_SECONDS = 1.1          # Proven original debounce
+MAX_IDLE_SECONDS = 1.2          # Never drop dynamic signs mid-gesture
 
 # ONNX / model artifact paths
 MODEL_ONNX_PATH = MODELS_DIR / "sign_model.onnx"

@@ -89,8 +89,8 @@ async def ws_recognize(ws: WebSocket):
             conf_threshold=CONF_THRESHOLD,
             smooth_window=3,
             cooldown_sec=COOLDOWN_SECONDS,
-            infer_stride=2,
-            max_width=480,
+            infer_stride=1,
+            max_width=640,
             ort_threads=4,
             preprocess_mode="normal",
         )
