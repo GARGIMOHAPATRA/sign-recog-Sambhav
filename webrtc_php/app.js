@@ -293,7 +293,7 @@
     // Send crisp 640px JPEG frames (quality 0.85) with backpressure so finger/face detail matches standalone mode
     captureTimer = setInterval(() => {
       if (!ws || ws.readyState !== WebSocket.OPEN || !localVideo.videoWidth || waitingForReply) return;
-      const targetW = 640;
+      const targetW = 480;
       const targetH = Math.round(targetW * (localVideo.videoHeight / localVideo.videoWidth));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
@@ -310,7 +310,7 @@
           }
         },
         'image/jpeg',
-        0.85
+        0.78
       );
     }, 50);
   }

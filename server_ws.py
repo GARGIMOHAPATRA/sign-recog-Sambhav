@@ -87,10 +87,10 @@ async def ws_recognize(ws: WebSocket):
         # Dedicated recognizer per WebSocket connection keeps rolling buffers isolated
         recognizer = SignRecognizer(
             conf_threshold=CONF_THRESHOLD,
-            smooth_window=4,
+            smooth_window=3,
             cooldown_sec=COOLDOWN_SECONDS,
-            infer_stride=1,
-            max_width=640,
+            infer_stride=2,
+            max_width=480,
             ort_threads=4,
             preprocess_mode="normal",
         )

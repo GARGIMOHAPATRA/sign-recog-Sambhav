@@ -47,8 +47,8 @@
         <div>Latency: <strong id="localMs">0 ms</strong></div>
         <div>
           <label>Threshold
-            <input id="threshSlider" type="range" min="0.30" max="0.90" step="0.01" value="0.56" />
-            <span id="threshVal">0.56</span>
+            <input id="threshSlider" type="range" min="0.25" max="0.90" step="0.01" value="0.42" />
+            <span id="threshVal">0.42</span>
           </label>
         </div>
       </div>
@@ -95,7 +95,7 @@
     <div id="historyBox" class="history-box"></div>
   </section>
 
-  <canvas id="captureCanvas" width="640" height="480" hidden></canvas>
-  <script src="app.js?v=6"></script>
+  <canvas id="captureCanvas" width="480" height="360" hidden></canvas>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

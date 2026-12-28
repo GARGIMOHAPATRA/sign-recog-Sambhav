@@ -101,7 +101,7 @@ class SignRecognizer:
         infer_stride: int = INFER_STRIDE_FRAMES,
         cooldown_sec: float = COOLDOWN_SECONDS,
         motion_threshold: float = MOTION_ENERGY_THRESHOLD,
-        max_width: int = 640,
+        max_width: int = 480,
         complexity: int = MP_MODEL_COMPLEXITY,
         ort_threads: int = 4,
         preprocess_mode: str = "normal",
@@ -257,14 +257,15 @@ class SignRecognizer:
             preprocess_mode=self.preprocessor.cfg.mode,
         )
 
-        # Gate 1: No hands visible -> idle state with gentle confidence decay so meter rises/falls live
+        # Gate 1: No hands visible -> flush old sign buffer quickly so next sign starts clean!
         if h_ratio < 0.16 or len(self.buffer) < 8:
             if now - self.last_active_time > MAX_IDLE_SECONDS:
+                self.buffer.clear()
                 self.prob_hist.clear()
                 self.last_emit_label = None
             elif self.last_event.confidence > 0.05:
                 ev.current_label = self.last_event.current_label
-                ev.confidence = float(self.last_event.confidence * 0.65)
+                ev.confidence = float(self.last_event.confidence * 0.60)
             ev.state = "idle"
             self.last_event = ev
             return ev, results
@@ -272,8 +273,7 @@ class SignRecognizer:
         self.last_active_time = now
 
         # Gate 2: Run ONNX on interpolated, resampled, velocity-augmented rolling window
-        # Note: static signs (letters) can have low motion energy when held steady,
-        # so we still infer whenever hands are visible, and only gate very tiny idle rest.
+        # Trim inactive leading frames so old pauses never drag down the current sign's score
         seq_clean = interpolate_short_gaps(seq)
         seq_res = resample_sequence(seq_clean, self.seq_len)
         seq_vel = add_velocity_features(seq_res)
@@ -285,7 +285,11 @@ class SignRecognizer:
 
         probs = _softmax(logits)
         self.prob_hist.append(probs)
-        avg_probs = np.mean(self.prob_hist, axis=0)
+        # Recency-weighted average lets the new sign overtake the old one fast!
+        n_p = len(self.prob_hist)
+        weights = np.linspace(1.0, 2.2, n_p, dtype=np.float32)
+        weights /= weights.sum()
+        avg_probs = np.tensordot(weights, np.stack(self.prob_hist, axis=0), axes=(0, 0))
 
         top_idx = np.argsort(-avg_probs)[:3]
         best_i = int(top_idx[0])

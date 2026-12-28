@@ -96,8 +96,8 @@ def main():
     parser.add_argument("--no-tts", action="store_true", help="Start with speech muted")
     parser.add_argument("--sentence-tts", action="store_true", help="Speak complete phrases after a pause")
     parser.add_argument("--no-draw", action="store_true")
-    parser.add_argument("--width", type=int, default=960)
-    parser.add_argument("--height", type=int, default=540)
+    parser.add_argument("--width", type=int, default=640)
+    parser.add_argument("--height", type=int, default=480)
     args = parser.parse_args()
 
     rec = SignRecognizer(
@@ -114,10 +114,11 @@ def main():
     tts.wait_ready(timeout=2.0)
     print(
         f"Loaded offline ISL model: {len(rec.labels)} classes ({rec.meta.get('architecture', '?')}) | "
-        f"mode={args.mode} | offline_tts={'READY' if tts.available else 'UNAVAILABLE'}"
+        f"mode={args.mode} | threshold={int(args.threshold*100)}% | offline_tts={'READY' if tts.available else 'UNAVAILABLE'}"
     )
 
     cap = cv2.VideoCapture(args.camera)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
     if not cap.isOpened():

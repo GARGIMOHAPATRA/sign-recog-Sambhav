@@ -26,8 +26,8 @@ MP_MIN_DET_CONF = 0.5
 MP_MIN_TRACK_CONF = 0.35        # Keep both hands locked through fast motion & crowds
 
 # Sequence windowing for training & real-time inference
-SEQ_LEN = 48                    # ~3.2s window at 15fps (resampled from active portion of clip)
-INFER_BUFFER_FRAMES = 48        # Rolling frame buffer for live streaming
+SEQ_LEN = 48                    # Model input length (resampled cleanly from active buffer)
+INFER_BUFFER_FRAMES = 28        # Fast rolling window (~1.8s) so old signs flush out quickly!
 IDLE_CLASS_NAME = "__IDLE__"    # Optional idle/no-sign gating
 
 # Upper-body MediaPipe Pose indices (21 landmarks; excludes lower body/legs)
@@ -91,13 +91,13 @@ VEL_INDICES_START_B = OFF_FACE_RATIOS                # 395..419 (face ratios + g
 VEL_INDICES_END_B = OFF_PRESENCE
 MODEL_FEAT_DIM = BASE_FEAT_DIM + VEL_INDICES_END_A + (VEL_INDICES_END_B - VEL_INDICES_START_B)  # 756
 
-# Real-time inference defaults (accurate first-version thresholds + fast stride=1)
-INFER_STRIDE_FRAMES = 1         # Infer every frame for fast reaction
-SMOOTH_WINDOW = 4               # Stable smoothing matching the accurate first version
-CONF_THRESHOLD = 0.56           # Prevents false mid-sign triggers while locking fast
-MOTION_ENERGY_THRESHOLD = 0.007 # Reliable repeated-sign gating
-COOLDOWN_SECONDS = 1.0          # Avoid duplicate spam of the same sign
-MAX_IDLE_SECONDS = 1.1          # Clean reset between signs
+# Real-time inference defaults (fast, smooth, responsive)
+INFER_STRIDE_FRAMES = 2         # Smooth MediaPipe hands every frame; run ONNX every 2nd frame
+SMOOTH_WINDOW = 3               # Fast weighted smoothing without sluggish lag
+CONF_THRESHOLD = 0.42           # Speaks/locks signs cleanly without waiting for 56%+
+MOTION_ENERGY_THRESHOLD = 0.006 # Reliable repeated-sign gating
+COOLDOWN_SECONDS = 0.9          # Prevent duplicate spam while staying responsive
+MAX_IDLE_SECONDS = 0.55         # Flush old sign quickly when hands lower/pause
 
 # ONNX / model artifact paths
 MODEL_ONNX_PATH = MODELS_DIR / "sign_model.onnx"
