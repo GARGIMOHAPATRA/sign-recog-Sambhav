@@ -1,0 +1,214 @@
+"""Standalone 100% offline real-time ISL sign recognizer (OpenCV webcam UI).
+
+Includes:
+  - Background isolation + grayscale/edge preprocessing (toggleable live)
+  - Offline Text-to-Speech (Windows SAPI5 / pyttsx3) with dedup, sentence mode & Stop control
+
+Controls:
+  q / ESC : quit
+  c       : clear transcript & phrase buffer
+  u       : undo last recognized sign
+  r       : reset rolling buffer
+  m       : toggle mirror preview (inference runs on unmirrored frame by default)
+  b       : cycle vision mode (bg_isolate -> gray_edge -> edge_view -> normal)
+  t       : toggle Speech (TTS) ON/OFF
+  f       : toggle Word vs Sentence-level speech mode
+  p       : speak current phrase/sentence now
+  s       : stop speech immediately
+"""
+
+from __future__ import annotations
+
+import argparse
+import time
+
+import cv2
+
+from config import CONF_THRESHOLD, COOLDOWN_SECONDS
+from engine import SignRecognizer
+from preprocessing import VALID_MODES
+from tts_engine import OfflineTTSEngine
+
+
+def draw_hud(frame, ev, fps: float, tts: OfflineTTSEngine, show_top3: bool = True) -> None:
+    h, w = frame.shape[:2]
+
+    # Top status bar
+    cv2.rectangle(frame, (0, 0), (w, 76), (18, 22, 30), -1)
+    state_color = {
+        "idle": (150, 160, 175),
+        "signing": (0, 200, 255),
+        "detected": (60, 220, 110),
+    }.get(ev.state, (200, 200, 200))
+
+    label_txt = ev.current_label if ev.current_label else ("Raise hands to sign..." if ev.state == "idle" else "Analyzing...")
+    cv2.putText(frame, label_txt, (16, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.05, state_color, 2, cv2.LINE_AA)
+    tts_tag = f"TTS:{'ON' if tts.enabled else 'OFF'}({'SENT' if tts.sentence_mode else 'WORD'})"
+    cv2.putText(
+        frame,
+        f"{ev.confidence*100:4.1f}% | {ev.state.upper()} | {fps:4.1f} FPS | {ev.infer_ms:4.1f}ms | MODE:{ev.preprocess_mode} | {tts_tag}",
+        (16, 65),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.46,
+        (215, 220, 230),
+        1,
+        cv2.LINE_AA,
+    )
+
+    # Confidence progress bar
+    bar_w = int(min(1.0, max(0.0, ev.confidence)) * 180)
+    bx, by = w - 200, 18
+    cv2.rectangle(frame, (bx, by), (bx + 180, by + 16), (55, 62, 74), -1)
+    cv2.rectangle(frame, (bx, by), (bx + bar_w, by + 16), state_color, -1)
+
+    # Top-3 candidates badge
+    if show_top3 and ev.top_k:
+        y0 = 100
+        for i, item in enumerate(ev.top_k):
+            txt = f"{i+1}. {item['label']} ({item['prob']*100:.0f}%)"
+            cv2.putText(frame, txt, (w - 240, y0 + i * 22), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (235, 240, 250), 1, cv2.LINE_AA)
+
+    # Bottom live transcript bar
+    cv2.rectangle(frame, (0, h - 72), (w, h), (18, 22, 30), -1)
+    sentence = " ".join(str(t["label"]) for t in ev.transcript[-14:])
+    if not sentence:
+        sentence = "Continuous transcript will appear here..."
+    cv2.putText(frame, sentence, (16, h - 38), cv2.FONT_HERSHEY_SIMPLEX, 0.70, (255, 255, 255), 2, cv2.LINE_AA)
+    cv2.putText(
+        frame,
+        "[B] Mode  [T] TTS  [F] Word/Sent  [P] Speak  [S] Stop  [C] Clear  [U] Undo  [R] Reset  [M] Mirror  [Q] Quit",
+        (16, h - 12),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.41,
+        (160, 170, 185),
+        1,
+        cv2.LINE_AA,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--camera", type=int, default=0)
+    parser.add_argument("--threshold", type=float, default=CONF_THRESHOLD)
+    parser.add_argument("--cooldown", type=float, default=COOLDOWN_SECONDS)
+    parser.add_argument("--mode", choices=VALID_MODES, default="bg_isolate",
+                        help="Preprocessing mode: bg_isolate | gray_edge | edge_view | normal")
+    parser.add_argument("--no-tts", action="store_true", help="Start with speech muted")
+    parser.add_argument("--sentence-tts", action="store_true", help="Speak complete phrases after a pause")
+    parser.add_argument("--no-draw", action="store_true")
+    parser.add_argument("--width", type=int, default=960)
+    parser.add_argument("--height", type=int, default=540)
+    args = parser.parse_args()
+
+    rec = SignRecognizer(
+        conf_threshold=args.threshold,
+        cooldown_sec=args.cooldown,
+        preprocess_mode=args.mode,
+    )
+    tts = OfflineTTSEngine(
+        enabled=not args.no_tts,
+        sentence_mode=args.sentence_tts,
+        phrase_pause_sec=2.0,
+        repeat_cooldown_sec=2.5,
+    )
+    tts.wait_ready(timeout=2.0)
+    print(
+        f"Loaded offline ISL model: {len(rec.labels)} classes ({rec.meta.get('architecture', '?')}) | "
+        f"mode={args.mode} | offline_tts={'READY' if tts.available else 'UNAVAILABLE'}"
+    )
+
+    cap = cv2.VideoCapture(args.camera)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+    if not cap.isOpened():
+        tts.close()
+        rec.close()
+        raise RuntimeError(f"Could not open webcam index {args.camera}")
+
+    mirror_display = True
+    prev_t = time.perf_counter()
+    fps = 0.0
+
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+
+            # Run inference on unmirrored frame so left/right handedness matches training
+            ev, mp_res = rec.process_frame(frame)
+            if ev.emitted_label:
+                print(f"[SIGN] {ev.emitted_label} ({ev.confidence*100:.1f}%)")
+                spoken = tts.on_sign_emitted(ev.emitted_label)
+                if spoken:
+                    print(f"[TTS]  {spoken}")
+
+            phrase_spoken = tts.tick()
+            if phrase_spoken:
+                print(f"[TTS-SENTENCE] {phrase_spoken}")
+
+            mode = rec.preprocessor.cfg.mode
+            if mode == "edge_view":
+                disp = rec.preprocessor.render_edge_preview(frame)
+            elif mode == "bg_isolate":
+                disp = rec.preprocessor.suppress_background(frame)
+            elif mode == "gray_edge":
+                disp = rec.preprocessor.process_for_holistic(frame)
+            else:
+                disp = frame.copy()
+
+            if not args.no_draw:
+                rec.draw_landmarks(disp, mp_res)
+            if mirror_display:
+                disp = cv2.flip(disp, 1)
+
+            now_t = time.perf_counter()
+            dt = now_t - prev_t
+            prev_t = now_t
+            if dt > 0:
+                fps = 0.85 * fps + 0.15 * (1.0 / dt) if fps > 0 else (1.0 / dt)
+
+            draw_hud(disp, ev, fps, tts)
+            cv2.imshow("ISL Real-Time Sign Recognition (Offline)", disp)
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), 27):
+                break
+            elif key == ord("c"):
+                rec.clear_transcript()
+                tts.clear_phrase()
+                print("[Transcript cleared]")
+            elif key == ord("u"):
+                rec.undo_last()
+            elif key == ord("r"):
+                rec.reset_stream()
+                tts.clear_phrase()
+                print("[Buffer reset]")
+            elif key == ord("m"):
+                mirror_display = not mirror_display
+            elif key == ord("b"):
+                new_mode = rec.cycle_preprocess_mode()
+                print(f"[Preprocess mode -> {new_mode}]")
+            elif key == ord("t"):
+                on = tts.toggle_enabled()
+                print(f"[TTS -> {'ON' if on else 'OFF'}]")
+            elif key == ord("f"):
+                sm = tts.toggle_sentence_mode()
+                print(f"[TTS mode -> {'SENTENCE' if sm else 'WORD'}]")
+            elif key == ord("p"):
+                full = " ".join(str(t["label"]) for t in ev.transcript[-20:])
+                spoken = tts.speak_phrase(clear=True, override_text=full or None)
+                if spoken:
+                    print(f"[TTS-MANUAL] {spoken}")
+            elif key == ord("s"):
+                tts.stop_speaking()
+                print("[TTS stopped]")
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
+        tts.close()
+        rec.close()
+
+
+if __name__ == "__main__":
+    main()

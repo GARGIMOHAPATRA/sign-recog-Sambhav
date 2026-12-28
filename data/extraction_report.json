@@ -1,0 +1,28 @@
+{
+  "elapsed_sec": 1446.7,
+  "skipped_existing": 5062,
+  "stats": {
+    "dl_cached": 4,
+    "dl_error": 1,
+    "dl_downloaded": 407,
+    "ext_ok": 411
+  },
+  "avg_quality": {
+    "frames": 34.5134,
+    "pose_rate": 1.0,
+    "lh_rate": 0.2367,
+    "rh_rate": 0.4875,
+    "face_rate": 0.9921,
+    "any_hand_rate": 0.6319
+  },
+  "dl_errors_count": 1,
+  "ext_errors_count": 0,
+  "dl_errors_sample": [
+    {
+      "file_id": "1OkkmVBo86J5oJ4ZmDj4TGHGFeil9Z0ZX",
+      "rel_path": "06_family/grandmother/WIN_20260813_23_59_02_Pro.mp4",
+      "error": "empty_file"
+    }
+  ],
+  "ext_errors_sample": []
+}

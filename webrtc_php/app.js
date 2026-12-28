@@ -1,0 +1,476 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  const localVideo = $('localVideo');
+  const remoteVideo = $('remoteVideo');
+  const canvas = $('captureCanvas');
+  const ctx = canvas.getContext('2d');
+
+  const wsBadge = $('wsBadge');
+  const rtcBadge = $('rtcBadge');
+  const localOverlay = $('localOverlay');
+  const remoteOverlay = $('remoteOverlay');
+  const localLabel = $('localLabel');
+  const localConf = $('localConf');
+  const localMs = $('localMs');
+  const top3Box = $('top3Box');
+  const sentenceBox = $('sentenceBox');
+  const historyBox = $('historyBox');
+  const roomInput = $('roomInput');
+  const wsInput = $('wsInput');
+  const threshSlider = $('threshSlider');
+  const threshVal = $('threshVal');
+  const saveDbCheck = $('saveDbCheck');
+  const speakCheck = $('speakCheck');
+  const speakLocalCheck = $('speakLocalCheck');
+  const sentenceModeCheck = $('sentenceModeCheck');
+  const preprocessSelect = $('preprocessSelect');
+
+  const defaultWs = `ws://${window.location.hostname || '127.0.0.1'}:8765/ws/recognize`;
+  wsInput.value = defaultWs;
+
+  const myId = 'u_' + Math.random().toString(36).slice(2, 10);
+  let localStream = null;
+  let ws = null;
+  let pc = null;
+  let dc = null;
+  let pollTimer = null;
+  let captureTimer = null;
+  let lastSignalId = 0;
+  let waitingForReply = false;
+  let transcriptItems = [];
+
+  // Offline TTS state (deduplication + sentence-level pause flush)
+  let lastSpoken = { local: { text: '', ts: 0 }, remote: { text: '', ts: 0 } };
+  let phraseBuf = { local: [], remote: [] };
+  let phraseTimer = { local: null, remote: null };
+  const TTS_REPEAT_COOLDOWN_MS = 2500;
+  const TTS_PHRASE_PAUSE_MS = 2000;
+
+  function setBadge(el, text, cls) {
+    el.textContent = text;
+    el.className = 'badge ' + (cls || '');
+  }
+
+  function cleanLabel(label) {
+    return String(label || '').replace(/_/g, ' ').trim();
+  }
+
+  function speakText(text, source = 'local', force = false) {
+    if (!('speechSynthesis' in window)) return;
+    const clean = cleanLabel(text);
+    if (!clean) return;
+    const now = Date.now();
+    const prev = lastSpoken[source] || { text: '', ts: 0 };
+    if (!force && prev.text.toLowerCase() === clean.toLowerCase() && (now - prev.ts) < TTS_REPEAT_COOLDOWN_MS) {
+      return;
+    }
+    lastSpoken[source] = { text: clean, ts: now };
+    const u = new SpeechSynthesisUtterance(clean);
+    u.rate = 1.02;
+    u.lang = 'en-IN';
+    window.speechSynthesis.speak(u);
+  }
+
+  function stopSpeech() {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    if (phraseTimer.local) { clearTimeout(phraseTimer.local); phraseTimer.local = null; }
+    if (phraseTimer.remote) { clearTimeout(phraseTimer.remote); phraseTimer.remote = null; }
+  }
+
+  function queueSpeechForSign(label, source) {
+    const clean = cleanLabel(label);
+    if (!clean) return;
+    const buf = phraseBuf[source];
+    if (!buf.length || buf[buf.length - 1].toLowerCase() !== clean.toLowerCase()) {
+      buf.push(clean);
+    }
+    const enabled = source === 'remote' ? speakCheck.checked : speakLocalCheck.checked;
+    if (!enabled) return;
+
+    if (sentenceModeCheck.checked) {
+      if (phraseTimer[source]) clearTimeout(phraseTimer[source]);
+      phraseTimer[source] = setTimeout(() => {
+        const phrase = buf.splice(0, buf.length).join(' ');
+        if (phrase) speakText(phrase, source, true);
+      }, TTS_PHRASE_PAUSE_MS);
+    } else {
+      speakText(clean, source, false);
+    }
+  }
+
+  function renderTranscript() {
+    const sentence = transcriptItems.map((t) => t.label).join(' ');
+    sentenceBox.textContent = sentence || 'Recognized signs will build a live sentence here...';
+    historyBox.innerHTML = '';
+    for (const item of transcriptItems.slice(-25)) {
+      const chip = document.createElement('span');
+      chip.className = item.source === 'remote' ? 'chip remote' : 'chip local';
+      chip.textContent = `${item.source === 'remote' ? 'Peer' : 'You'}: ${item.label}`;
+      historyBox.appendChild(chip);
+    }
+  }
+
+  const isPythonMode = window.location.port === '8765';
+
+  async function saveCaptionDb(senderId, label, confidence) {
+    if (!saveDbCheck.checked || isPythonMode) return;
+    try {
+      await fetch('signaling.php?action=save_caption', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          room_id: roomInput.value.trim() || 'room-1',
+          sender_id: senderId,
+          sign_label: label,
+          confidence: confidence,
+        }),
+      });
+    } catch (_) {
+      // Non-fatal if MySQL table isn't imported yet
+    }
+  }
+
+  async function startCamera() {
+    if (localStream) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Browser blocked camera API — open http://127.0.0.1:8765/ directly.');
+    }
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+        audio: true,
+      });
+    } catch (e) {
+      // Fallback to video-only if microphone permission/device caused the failure
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+          audio: false,
+        });
+      } catch (e2) {
+        if (e2.name === 'NotReadableError' || e2.name === 'AbortError') {
+          throw new Error('Camera is in use by another app (close app_standalone.py / Zoom / Camera Settings), then click retry.');
+        }
+        if (e2.name === 'NotAllowedError') {
+          throw new Error('Camera permission denied — allow Camera in Chrome site settings.');
+        }
+        throw new Error(`Camera error (${e2.name}): ${e2.message}`);
+      }
+    }
+    localVideo.srcObject = localStream;
+    await localVideo.play();
+  }
+
+  function connectAI() {
+    if (ws && ws.readyState === WebSocket.OPEN) return;
+    ws = new WebSocket(wsInput.value.trim() || defaultWs);
+    ws.binaryType = 'arraybuffer';
+    setBadge(wsBadge, 'AI: Connecting...', 'warn');
+
+    ws.onopen = () => {
+      setBadge(wsBadge, 'AI: Ready', 'ok');
+      waitingForReply = false;
+      if (preprocessSelect) {
+        ws.send(JSON.stringify({ cmd: 'set_preprocess', value: preprocessSelect.value }));
+      }
+      startFrameLoop();
+    };
+
+    ws.onmessage = (evt) => {
+      waitingForReply = false;
+      let data;
+      try { data = JSON.parse(evt.data); } catch { return; }
+
+      if (data.type === 'ready') {
+        setBadge(wsBadge, `AI: Ready (${data.num_classes} signs)`, 'ok');
+        return;
+      }
+      if (data.type === 'ack') {
+        if (data.cmd === 'clear') {
+          transcriptItems = transcriptItems.filter((t) => t.source === 'remote');
+          phraseBuf.local = [];
+          renderTranscript();
+        }
+        return;
+      }
+      if (data.type !== 'prediction') return;
+
+      const pct = Math.round((data.confidence || 0) * 100);
+      localLabel.textContent = data.current_label || '—';
+      localConf.textContent = `${pct}%`;
+      localMs.textContent = `${data.infer_ms || 0} ms`;
+
+      if (data.state === 'idle') {
+        localOverlay.textContent = 'Raise hands to sign...';
+        localOverlay.className = 'caption-overlay';
+      } else {
+        localOverlay.textContent = `${data.current_label || '...'} (${pct}%)`;
+        localOverlay.className = data.state === 'detected' ? 'caption-overlay active' : 'caption-overlay';
+      }
+
+      top3Box.innerHTML = (data.top_k || [])
+        .map((k) => `<span class="t3">${k.label} ${Math.round(k.prob * 100)}%</span>`)
+        .join('');
+
+      if (data.emitted_label) {
+        transcriptItems.push({ source: 'local', label: data.emitted_label, prob: data.confidence });
+        renderTranscript();
+        queueSpeechForSign(data.emitted_label, 'local');
+        saveCaptionDb(myId, data.emitted_label, data.confidence);
+        if (dc && dc.readyState === 'open') {
+          dc.send(JSON.stringify({
+            type: 'caption',
+            label: data.emitted_label,
+            confidence: data.confidence,
+            sentence: data.sentence,
+          }));
+        }
+      }
+    };
+
+    ws.onerror = () => setBadge(wsBadge, 'AI: Error (is server_ws running?)', 'err');
+    ws.onclose = () => {
+      setBadge(wsBadge, 'AI: Disconnected', '');
+      stopFrameLoop();
+    };
+  }
+
+  function startFrameLoop() {
+    stopFrameLoop();
+    // Send crisp 640px JPEG frames (quality 0.85) with backpressure so finger/face detail matches standalone mode
+    captureTimer = setInterval(() => {
+      if (!ws || ws.readyState !== WebSocket.OPEN || !localVideo.videoWidth || waitingForReply) return;
+      const targetW = 640;
+      const targetH = Math.round(targetW * (localVideo.videoHeight / localVideo.videoWidth));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      ctx.drawImage(localVideo, 0, 0, canvas.width, canvas.height);
+      waitingForReply = true;
+      canvas.toBlob(
+        (blob) => {
+          if (blob && ws && ws.readyState === WebSocket.OPEN) {
+            blob.arrayBuffer().then((buf) => ws.send(buf));
+          } else {
+            waitingForReply = false;
+          }
+        },
+        'image/jpeg',
+        0.85
+      );
+    }, 50);
+  }
+
+  function stopFrameLoop() {
+    if (captureTimer) { clearInterval(captureTimer); captureTimer = null; }
+    waitingForReply = false;
+  }
+
+  let signalWs = null;
+
+  // ── Offline WebRTC signaling (auto: Python WS relay on :8765, PHP/MySQL on XAMPP) ─
+  async function sendSignal(msgType, payload) {
+    if (isPythonMode && signalWs && signalWs.readyState === WebSocket.OPEN) {
+      signalWs.send(JSON.stringify({ sender_id: myId, msg_type: msgType, payload }));
+      return;
+    }
+    await fetch('signaling.php?action=send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        room_id: roomInput.value.trim() || 'room-1',
+        sender_id: myId,
+        msg_type: msgType,
+        payload,
+      }),
+    });
+  }
+
+  function setupDataChannel(channel) {
+    dc = channel;
+    dc.onopen = () => setBadge(rtcBadge, 'WebRTC: Connected (Captions Live)', 'ok');
+    dc.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === 'caption' && msg.label) {
+          remoteOverlay.textContent = `${msg.label} (${Math.round((msg.confidence || 0) * 100)}%)`;
+          remoteOverlay.className = 'caption-overlay active';
+          transcriptItems.push({ source: 'remote', label: msg.label, prob: msg.confidence });
+          renderTranscript();
+          queueSpeechForSign(msg.label, 'remote');
+        }
+      } catch (_) {}
+    };
+  }
+
+  async function handleSignalMessage(m) {
+    if (m.msg_type === 'offer') {
+      await pc.setRemoteDescription(new RTCSessionDescription(m.payload));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await sendSignal('answer', answer);
+    } else if (m.msg_type === 'answer') {
+      await pc.setRemoteDescription(new RTCSessionDescription(m.payload));
+    } else if (m.msg_type === 'candidate') {
+      try { await pc.addIceCandidate(new RTCIceCandidate(m.payload)); } catch (_) {}
+    }
+  }
+
+  async function startWebRTC() {
+    await startCamera();
+    connectAI();
+    const room = roomInput.value.trim() || 'room-1';
+    lastSignalId = 0;
+
+    // Empty iceServers works 100% offline on localhost & same-LAN Wi-Fi!
+    pc = new RTCPeerConnection({ iceServers: [] });
+    localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+
+    pc.ontrack = (evt) => {
+      if (remoteVideo.srcObject !== evt.streams[0]) {
+        remoteVideo.srcObject = evt.streams[0];
+      }
+    };
+    pc.onicecandidate = (evt) => {
+      if (evt.candidate) sendSignal('candidate', evt.candidate);
+    };
+    pc.onconnectionstatechange = () => {
+      setBadge(rtcBadge, `WebRTC: ${pc.connectionState}`, pc.connectionState === 'connected' ? 'ok' : 'warn');
+    };
+    pc.ondatachannel = (evt) => setupDataChannel(evt.channel);
+
+    setBadge(rtcBadge, 'WebRTC: Joining...', 'warn');
+
+    if (isPythonMode) {
+      // Zero-XAMPP offline signaling via built-in FastAPI WebSocket relay
+      const sigUrl = `ws://${window.location.host}/ws/signal/${encodeURIComponent(room)}`;
+      signalWs = new WebSocket(sigUrl);
+      signalWs.onmessage = async (evt) => {
+        let m;
+        try { m = JSON.parse(evt.data); } catch { return; }
+        if (m.type === 'peer_joined') {
+          // Existing peer creates offer when newcomer arrives
+          if (!dc) setupDataChannel(pc.createDataChannel('isl-captions'));
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await sendSignal('offer', offer);
+          return;
+        }
+        if (m.msg_type && m.sender_id !== myId) {
+          await handleSignalMessage(m);
+        }
+      };
+      return;
+    }
+
+    // XAMPP PHP/MySQL signaling mode
+    const pollResp = await fetch(
+      `signaling.php?action=poll&room_id=${encodeURIComponent(room)}&sender_id=${encodeURIComponent(myId)}&after_id=0`
+    ).then((r) => r.json());
+
+    const existingOffer = (pollResp.messages || []).find((m) => m.msg_type === 'offer');
+    if (existingOffer) {
+      for (const m of pollResp.messages) {
+        lastSignalId = Math.max(lastSignalId, m.id);
+        await handleSignalMessage(m);
+      }
+    } else {
+      setupDataChannel(pc.createDataChannel('isl-captions'));
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await sendSignal('offer', offer);
+    }
+
+    pollTimer = setInterval(async () => {
+      if (!pc) return;
+      try {
+        const res = await fetch(
+          `signaling.php?action=poll&room_id=${encodeURIComponent(room)}&sender_id=${encodeURIComponent(myId)}&after_id=${lastSignalId}`
+        ).then((r) => r.json());
+        for (const m of res.messages || []) {
+          lastSignalId = Math.max(lastSignalId, m.id);
+          await handleSignalMessage(m);
+        }
+      } catch (_) {}
+    }, 600);
+  }
+
+  function stopAll() {
+    stopFrameLoop();
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (signalWs) { try { signalWs.close(); } catch (_) {} signalWs = null; }
+    if (dc) { try { dc.close(); } catch (_) {} dc = null; }
+    if (pc) { try { pc.close(); } catch (_) {} pc = null; }
+    if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+    localVideo.srcObject = null;
+    remoteVideo.srcObject = null;
+    setBadge(rtcBadge, 'WebRTC: Idle', '');
+    $('btnSolo').disabled = false;
+    $('btnCall').disabled = false;
+    $('btnHangup').disabled = true;
+  }
+
+  $('btnSolo').onclick = async () => {
+    try {
+      localOverlay.textContent = 'Opening camera...';
+      await startCamera();
+      connectAI();
+      $('btnSolo').disabled = true;
+      $('btnHangup').disabled = false;
+    } catch (err) {
+      localOverlay.textContent = err.message || String(err);
+      localOverlay.className = 'caption-overlay';
+      setBadge(wsBadge, 'Camera Error', 'err');
+    }
+  };
+  $('btnCall').onclick = async () => {
+    try {
+      localOverlay.textContent = 'Opening camera...';
+      await startWebRTC();
+      $('btnSolo').disabled = true;
+      $('btnCall').disabled = true;
+      $('btnHangup').disabled = false;
+    } catch (err) {
+      localOverlay.textContent = err.message || String(err);
+      localOverlay.className = 'caption-overlay';
+      setBadge(rtcBadge, 'Camera Error', 'err');
+    }
+  };
+  $('btnHangup').onclick = stopAll;
+
+  $('btnClear').onclick = () => {
+    transcriptItems = [];
+    phraseBuf.local = [];
+    phraseBuf.remote = [];
+    stopSpeech();
+    renderTranscript();
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ cmd: 'clear' }));
+  };
+  $('btnUndo').onclick = () => {
+    transcriptItems.pop();
+    renderTranscript();
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ cmd: 'undo' }));
+  };
+  $('btnSpeakSentence').onclick = () => {
+    const full = transcriptItems.map((t) => cleanLabel(t.label)).join(' ').trim();
+    if (full) speakText(full, 'local', true);
+  };
+  $('btnStopSpeech').onclick = stopSpeech;
+  if (preprocessSelect) {
+    preprocessSelect.onchange = () => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ cmd: 'set_preprocess', value: preprocessSelect.value }));
+      }
+    };
+  }
+  threshSlider.oninput = () => {
+    const v = parseFloat(threshSlider.value);
+    threshVal.textContent = v.toFixed(2);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ cmd: 'set_threshold', value: v }));
+    }
+  };
+})();

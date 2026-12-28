@@ -1,0 +1,243 @@
+{
+  "winner": "ConvBiGRUAttn",
+  "val": {
+    "top1": 0.915,
+    "top5": 0.9784,
+    "macro_f1": 0.9124
+  },
+  "test": {
+    "top1": 0.8825,
+    "top5": 0.9753,
+    "macro_f1": 0.8788,
+    "loss": 0.4746
+  },
+  "top_confused_pairs": [
+    {
+      "count": 5,
+      "true": "table",
+      "pred": "strong"
+    },
+    {
+      "count": 4,
+      "true": "strong",
+      "pred": "table"
+    },
+    {
+      "count": 4,
+      "true": "do",
+      "pred": "does"
+    },
+    {
+      "count": 3,
+      "true": "does",
+      "pred": "do"
+    },
+    {
+      "count": 2,
+      "true": "not",
+      "pred": "L"
+    },
+    {
+      "count": 2,
+      "true": "am",
+      "pred": "an"
+    },
+    {
+      "count": 2,
+      "true": "a",
+      "pred": "A"
+    },
+    {
+      "count": 2,
+      "true": "F",
+      "pred": "E"
+    },
+    {
+      "count": 1,
+      "true": "when",
+      "pred": "book"
+    },
+    {
+      "count": 1,
+      "true": "water",
+      "pred": "come"
+    },
+    {
+      "count": 1,
+      "true": "want",
+      "pred": "M"
+    },
+    {
+      "count": 1,
+      "true": "ugly",
+      "pred": "beautiful"
+    },
+    {
+      "count": 1,
+      "true": "to",
+      "pred": "F"
+    },
+    {
+      "count": 1,
+      "true": "their",
+      "pred": "U"
+    },
+    {
+      "count": 1,
+      "true": "their",
+      "pred": "O"
+    },
+    {
+      "count": 1,
+      "true": "thank_you",
+      "pred": "welcome"
+    },
+    {
+      "count": 1,
+      "true": "take",
+      "pred": "come"
+    },
+    {
+      "count": 1,
+      "true": "son",
+      "pred": "husband"
+    },
+    {
+      "count": 1,
+      "true": "sister",
+      "pred": "marry"
+    },
+    {
+      "count": 1,
+      "true": "sign",
+      "pred": "family"
+    },
+    {
+      "count": 1,
+      "true": "she",
+      "pred": "women"
+    },
+    {
+      "count": 1,
+      "true": "married",
+      "pred": "marry"
+    },
+    {
+      "count": 1,
+      "true": "know",
+      "pred": "U"
+    },
+    {
+      "count": 1,
+      "true": "indian",
+      "pred": "hello"
+    },
+    {
+      "count": 1,
+      "true": "girl",
+      "pred": "women"
+    }
+  ],
+  "weakest_20_classes": [
+    {
+      "label": "R",
+      "f1": 0.0,
+      "support": 3
+    },
+    {
+      "label": "do",
+      "f1": 0.0,
+      "support": 4
+    },
+    {
+      "label": "does",
+      "f1": 0.0,
+      "support": 3
+    },
+    {
+      "label": "strong",
+      "f1": 0.182,
+      "support": 5
+    },
+    {
+      "label": "Q",
+      "f1": 0.25,
+      "support": 4
+    },
+    {
+      "label": "E",
+      "f1": 0.286,
+      "support": 4
+    },
+    {
+      "label": "F",
+      "f1": 0.286,
+      "support": 4
+    },
+    {
+      "label": "Y",
+      "f1": 0.286,
+      "support": 4
+    },
+    {
+      "label": "P",
+      "f1": 0.333,
+      "support": 4
+    },
+    {
+      "label": "H",
+      "f1": 0.4,
+      "support": 3
+    },
+    {
+      "label": "I",
+      "f1": 0.4,
+      "support": 4
+    },
+    {
+      "label": "table",
+      "f1": 0.471,
+      "support": 9
+    },
+    {
+      "label": "O",
+      "f1": 0.5,
+      "support": 3
+    },
+    {
+      "label": "am",
+      "f1": 0.5,
+      "support": 3
+    },
+    {
+      "label": "A",
+      "f1": 0.571,
+      "support": 3
+    },
+    {
+      "label": "M",
+      "f1": 0.571,
+      "support": 3
+    },
+    {
+      "label": "their",
+      "f1": 0.571,
+      "support": 4
+    },
+    {
+      "label": "a",
+      "f1": 0.667,
+      "support": 4
+    },
+    {
+      "label": "an",
+      "f1": 0.667,
+      "support": 4
+    },
+    {
+      "label": "family",
+      "f1": 0.667,
+      "support": 4
+    }
+  ]
+}

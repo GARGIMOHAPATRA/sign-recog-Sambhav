@@ -1,0 +1,19 @@
+# Large raw videos & extracted landmark arrays (reproducible via download_drive.py + extract_landmarks.py)
+data/raw_videos/
+data/landmarks/
+*.part
+*.tmp.npz
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Archives & local OS/editor files
+*.zip
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

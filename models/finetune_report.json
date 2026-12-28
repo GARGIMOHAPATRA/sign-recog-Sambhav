@@ -1,0 +1,92 @@
+{
+  "best_tag": "baseline",
+  "promoted": true,
+  "baseline_test": {
+    "top1": 0.8825,
+    "macro_f1": 0.8788,
+    "score": 0.881
+  },
+  "finetuned_test": {
+    "top1": 0.8825,
+    "top5": 0.9753,
+    "macro_f1": 0.8788,
+    "score": 0.881
+  },
+  "top_confused_pairs": [
+    {
+      "count": 5,
+      "true": "table",
+      "pred": "strong"
+    },
+    {
+      "count": 4,
+      "true": "strong",
+      "pred": "table"
+    },
+    {
+      "count": 4,
+      "true": "do",
+      "pred": "does"
+    },
+    {
+      "count": 3,
+      "true": "does",
+      "pred": "do"
+    },
+    {
+      "count": 2,
+      "true": "not",
+      "pred": "L"
+    },
+    {
+      "count": 2,
+      "true": "am",
+      "pred": "an"
+    },
+    {
+      "count": 2,
+      "true": "a",
+      "pred": "A"
+    },
+    {
+      "count": 2,
+      "true": "F",
+      "pred": "E"
+    },
+    {
+      "count": 1,
+      "true": "when",
+      "pred": "book"
+    },
+    {
+      "count": 1,
+      "true": "water",
+      "pred": "come"
+    },
+    {
+      "count": 1,
+      "true": "want",
+      "pred": "M"
+    },
+    {
+      "count": 1,
+      "true": "ugly",
+      "pred": "beautiful"
+    },
+    {
+      "count": 1,
+      "true": "to",
+      "pred": "F"
+    },
+    {
+      "count": 1,
+      "true": "their",
+      "pred": "U"
+    },
+    {
+      "count": 1,
+      "true": "their",
+      "pred": "O"
+    }
+  ]
+}

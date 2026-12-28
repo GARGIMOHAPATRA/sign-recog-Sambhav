@@ -1,0 +1,230 @@
+"""Local offline FastAPI WebSocket inference server for WebRTC + PHP/XAMPP integration.
+
+Run locally (no internet required):
+  uvicorn server_ws:app --host 0.0.0.0 --port 8765
+
+Endpoints:
+  GET  /health         -> server & model status
+  GET  /labels         -> supported ISL sign classes & categories
+  WS   /ws/recognize   -> accepts binary JPEG frames OR JSON {frame, cmd, value}
+                          streams JSON RecognitionEvent responses
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from collections import defaultdict
+from pathlib import Path
+from typing import Dict, List
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from config import CONF_THRESHOLD, COOLDOWN_SECONDS, LABELS_PATH, META_PATH, MODEL_ONNX_PATH
+from engine import SignRecognizer
+
+app = FastAPI(title="ISL Offline Sign Recognition Server", version="1.0.0")
+
+# Allow XAMPP (http://localhost, http://127.0.0.1, LAN IPs) to connect cleanly
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _decode_jpeg(raw_bytes: bytes) -> np.ndarray | None:
+    if not raw_bytes:
+        return None
+    arr = np.frombuffer(raw_bytes, dtype=np.uint8)
+    frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    return frame
+
+
+@app.get("/health")
+async def health():
+    ready = MODEL_ONNX_PATH.exists() and LABELS_PATH.exists()
+    meta = {}
+    if META_PATH.exists():
+        with open(META_PATH, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+    return {
+        "status": "ok" if ready else "model_missing",
+        "model_ready": ready,
+        "architecture": meta.get("architecture"),
+        "num_classes": meta.get("num_classes"),
+        "onnx_cpu_latency_ms": meta.get("onnx_cpu_latency_ms"),
+        "test_top1": meta.get("test_top1"),
+        "test_macro_f1": meta.get("test_macro_f1"),
+    }
+
+
+@app.get("/labels")
+async def labels():
+    if not LABELS_PATH.exists():
+        return {"labels": [], "categories": {}}
+    with open(LABELS_PATH, "r", encoding="utf-8") as f:
+        lbls = json.load(f)
+    cats: Dict[str, str] = {}
+    if META_PATH.exists():
+        with open(META_PATH, "r", encoding="utf-8") as f:
+            cats = json.load(f).get("label_categories", {})
+    return {"labels": lbls, "categories": cats}
+
+
+@app.websocket("/ws/recognize")
+async def ws_recognize(ws: WebSocket):
+    await ws.accept()
+    try:
+        # Dedicated recognizer per WebSocket connection keeps rolling buffers isolated
+        recognizer = SignRecognizer(
+            conf_threshold=CONF_THRESHOLD,
+            smooth_window=3,
+            cooldown_sec=COOLDOWN_SECONDS,
+            infer_stride=1,
+            max_width=640,
+            ort_threads=4,
+        )
+    except FileNotFoundError as e:
+        await ws.send_json({"error": str(e)})
+        await ws.close(code=1011)
+        return
+
+    await ws.send_json({
+        "type": "ready",
+        "num_classes": len(recognizer.labels),
+        "architecture": recognizer.meta.get("architecture"),
+        "threshold": recognizer.conf_threshold,
+    })
+
+    try:
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                break
+
+            frame = None
+            if msg.get("bytes") is not None:
+                frame = _decode_jpeg(msg["bytes"])
+            elif msg.get("text") is not None:
+                try:
+                    data = json.loads(msg["text"])
+                except json.JSONDecodeError:
+                    continue
+
+                cmd = data.get("cmd")
+                if cmd == "clear":
+                    recognizer.clear_transcript()
+                    await ws.send_json({"type": "ack", "cmd": "clear", "sentence": "", "transcript": []})
+                    continue
+                if cmd == "undo":
+                    recognizer.undo_last()
+                    await ws.send_json({
+                        "type": "ack",
+                        "cmd": "undo",
+                        "sentence": " ".join(str(t["label"]) for t in recognizer.transcript[-20:]),
+                        "transcript": recognizer.transcript[-30:],
+                    })
+                    continue
+                if cmd == "reset":
+                    recognizer.reset_stream()
+                    await ws.send_json({"type": "ack", "cmd": "reset"})
+                    continue
+                if cmd == "set_threshold":
+                    val = float(data.get("value", CONF_THRESHOLD))
+                    recognizer.conf_threshold = float(np.clip(val, 0.25, 0.95))
+                    await ws.send_json({
+                        "type": "ack",
+                        "cmd": "set_threshold",
+                        "threshold": recognizer.conf_threshold,
+                    })
+                    continue
+                if cmd == "set_preprocess":
+                    mode = str(data.get("value", "bg_isolate"))
+                    active_mode = recognizer.set_preprocess_mode(mode)
+                    await ws.send_json({
+                        "type": "ack",
+                        "cmd": "set_preprocess",
+                        "preprocess_mode": active_mode,
+                    })
+                    continue
+
+                b64 = data.get("frame", "")
+                if b64:
+                    if "," in b64:
+                        b64 = b64.split(",", 1)[1]
+                    try:
+                        frame = _decode_jpeg(base64.b64decode(b64))
+                    except Exception:
+                        frame = None
+
+            if frame is None:
+                continue
+
+            # Offload CPU inference to threadpool so async event loop stays snappy
+            ev, _ = await asyncio.to_thread(recognizer.process_frame, frame)
+            payload = ev.to_dict()
+            payload["type"] = "prediction"
+            await ws.send_json(payload)
+
+    except WebSocketDisconnect:
+        pass
+    finally:
+        recognizer.close()
+
+
+# ── Built-in Offline WebRTC Signaling Relay (for instant testing without XAMPP) ─
+_SIGNAL_ROOMS: Dict[str, List[WebSocket]] = defaultdict(list)
+
+
+@app.websocket("/ws/signal/{room_id}")
+async def ws_signal(ws: WebSocket, room_id: str):
+    await ws.accept()
+    peers = _SIGNAL_ROOMS[room_id]
+    peers.append(ws)
+    # Notify existing peers that a newcomer joined
+    for peer in list(peers):
+        if peer is not ws:
+            try:
+                await peer.send_json({"type": "peer_joined", "count": len(peers)})
+            except Exception:
+                pass
+    try:
+        await ws.send_json({"type": "joined", "room_id": room_id, "peers": len(peers)})
+        while True:
+            msg = await ws.receive_text()
+            for peer in list(peers):
+                if peer is not ws:
+                    try:
+                        await peer.send_text(msg)
+                    except Exception:
+                        pass
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if ws in peers:
+            peers.remove(ws)
+        if not peers:
+            _SIGNAL_ROOMS.pop(room_id, None)
+
+
+_WEB_DIR = Path(__file__).resolve().parent / "webrtc_php"
+if _WEB_DIR.exists():
+    @app.get("/")
+    async def web_index():
+        return FileResponse(_WEB_DIR / "index.php", media_type="text/html; charset=utf-8")
+
+    @app.get("/index.php")
+    async def web_index_php():
+        return FileResponse(_WEB_DIR / "index.php", media_type="text/html; charset=utf-8")
+
+    app.mount("/", StaticFiles(directory=str(_WEB_DIR)), name="webrtc_static")
+
