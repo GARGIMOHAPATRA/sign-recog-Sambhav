@@ -25,7 +25,7 @@ class OfflineTTSEngine:
         sentence_mode: bool = False,
         phrase_pause_sec: float = 2.0,
         repeat_cooldown_sec: float = 2.5,
-        rate: int = 175,
+        rate: int = 142,
         volume: float = 1.0,
     ):
         self.enabled = bool(enabled)
@@ -60,6 +60,39 @@ class OfflineTTSEngine:
         self._ready.wait(timeout=timeout)
         return self._available
 
+    def _pick_sapi_voice(self, sapi) -> None:
+        """Select the warmest female / Indian-English voice available offline."""
+        try:
+            voices = sapi.GetVoices()
+            preferred_tokens = ("heera", "neerja", "priya", "veena", "india", "zira", "aria", "eva")
+            best = None
+            best_rank = 999
+            for i in range(voices.Count):
+                v = voices.Item(i)
+                desc = str(v.GetDescription()).lower()
+                gender = ""
+                try:
+                    gender = str(v.GetAttribute("Gender")).lower()
+                except Exception:
+                    pass
+                rank = 999
+                for idx, tok in enumerate(preferred_tokens):
+                    if tok in desc:
+                        rank = idx
+                        break
+                if rank == 999 and gender == "female":
+                    rank = 50
+                if rank < best_rank:
+                    best_rank = rank
+                    best = v
+            if best is not None:
+                sapi.Voice = best
+                self.voice_name = str(best.GetDescription())
+            else:
+                self.voice_name = "default"
+        except Exception:
+            self.voice_name = "default"
+
     def _run_loop(self) -> None:
         engine = None
         try:
@@ -74,8 +107,9 @@ class OfflineTTSEngine:
             import win32com.client  # type: ignore
 
             sapi = win32com.client.Dispatch("SAPI.SpVoice")
-            sapi.Rate = max(-10, min(10, int(round((self.rate - 175) / 25))))
-            sapi.Volume = max(0, min(100, int(round(self.volume * 100))))
+            self._pick_sapi_voice(sapi)
+            sapi.Rate = max(-10, min(10, int(round((self.rate - 175) / 18))))
+            sapi.Volume = 100
             self._active_engine = sapi
             self._backend = "sapi5"
             self._available = True
@@ -84,8 +118,15 @@ class OfflineTTSEngine:
                 import pyttsx3
 
                 engine = pyttsx3.init()
+                try:
+                    for v in engine.getProperty("voices"):
+                        if any(k in v.name.lower() for k in ("heera", "neerja", "zira", "female")):
+                            engine.setProperty("voice", v.id)
+                            break
+                except Exception:
+                    pass
                 engine.setProperty("rate", self.rate)
-                engine.setProperty("volume", self.volume)
+                engine.setProperty("volume", 1.0)
                 self._active_engine = engine
                 self._backend = "pyttsx3"
                 self._available = True
