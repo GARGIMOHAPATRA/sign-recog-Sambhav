@@ -25,12 +25,13 @@ import time
 import cv2
 
 from config import CONF_THRESHOLD, COOLDOWN_SECONDS
+from assistant_guide import VisualGuidanceCoach
 from engine import SignRecognizer
 from preprocessing import VALID_MODES
 from tts_engine import OfflineTTSEngine
 
 
-def draw_hud(frame, ev, fps: float, tts: OfflineTTSEngine, show_top3: bool = True) -> None:
+def draw_hud(frame, ev, fps: float, tts: OfflineTTSEngine, show_top3: bool = True, tip_text: str = "") -> None:
     h, w = frame.shape[:2]
 
     # Top status bar
@@ -78,6 +79,10 @@ def draw_hud(frame, ev, fps: float, tts: OfflineTTSEngine, show_top3: bool = Tru
             txt = f"{i+1}. {item['label']} ({item['prob']*100:.0f}%)"
             cv2.putText(frame, txt, (w - 240, y0 + i * 22), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (235, 240, 250), 1, cv2.LINE_AA)
 
+    # Helpful coaching tip banner when guidance fires
+    if tip_text:
+        cv2.putText(frame, tip_text, (16, h - 82), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (80, 220, 255), 1, cv2.LINE_AA)
+
     # Bottom live transcript bar
     cv2.rectangle(frame, (0, h - 72), (w, h), (18, 22, 30), -1)
     sentence = " ".join(str(t["label"]) for t in ev.transcript[-14:])
@@ -121,6 +126,7 @@ def main():
         phrase_pause_sec=2.0,
         repeat_cooldown_sec=2.5,
     )
+    coach = VisualGuidanceCoach()
     tts.wait_ready(timeout=2.0)
     print(
         f"Loaded offline ISL model: {len(rec.labels)} classes ({rec.meta.get('architecture', '?')}) | "
@@ -139,6 +145,8 @@ def main():
     mirror_display = True
     prev_t = time.perf_counter()
     fps = 0.0
+    tip_text = ""
+    tip_until = 0.0
 
     try:
         while True:
@@ -150,9 +158,20 @@ def main():
             ev, mp_res = rec.process_frame(frame)
             if ev.emitted_label:
                 print(f"[SIGN] {ev.emitted_label} ({ev.confidence*100:.1f}%)")
+                tip_text = ""
                 spoken = tts.on_sign_emitted(ev.emitted_label)
                 if spoken:
                     print(f"[TTS]  {spoken}")
+
+            tip = coach.update(frame, mp_res, ev.state, ev.emitted_label)
+            if tip:
+                tip_text = tip["text"]
+                tip_until = time.time() + 4.5
+                print(f"[GUIDE] {tip_text}")
+                if tts.enabled:
+                    tts.speak_phrase(clear=False, override_text=tip_text)
+            elif tip_text and time.time() > tip_until:
+                tip_text = ""
 
             phrase_spoken = tts.tick()
             if phrase_spoken:
@@ -179,7 +198,7 @@ def main():
             if dt > 0:
                 fps = 0.85 * fps + 0.15 * (1.0 / dt) if fps > 0 else (1.0 / dt)
 
-            draw_hud(disp, ev, fps, tts)
+            draw_hud(disp, ev, fps, tts, tip_text=tip_text)
             cv2.imshow("ISL Real-Time Sign Recognition (Offline)", disp)
 
             key = cv2.waitKey(1) & 0xFF

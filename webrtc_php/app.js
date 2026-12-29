@@ -106,8 +106,10 @@
     return String(label || '').replace(/_/g, ' ').trim();
   }
 
+  let serverTtsReady = false;
+  const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
   function speakText(text, source = 'local', force = false) {
-    if (!('speechSynthesis' in window)) return;
     const clean = cleanLabel(text);
     if (!clean) return;
     const now = Date.now();
@@ -116,6 +118,14 @@
       return;
     }
     lastSpoken[source] = { text: clean, ts: now };
+
+    // On localhost, prefer native Windows SAPI5 via server_ws.py (100% reliable, never muted by Chrome!)
+    if (isLocalHost && serverTtsReady && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ cmd: 'speak', text: clean }));
+      return;
+    }
+
+    if (!('speechSynthesis' in window)) return;
     try {
       if (window.speechSynthesis.paused) window.speechSynthesis.resume();
       const u = new SpeechSynthesisUtterance(clean);
@@ -131,6 +141,9 @@
   }
 
   function stopSpeech() {
+    if (ws && ws.readyState === WebSocket.OPEN && serverTtsReady) {
+      ws.send(JSON.stringify({ cmd: 'stop_speak' }));
+    }
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     if (phraseTimer.local) { clearTimeout(phraseTimer.local); phraseTimer.local = null; }
     if (phraseTimer.remote) { clearTimeout(phraseTimer.remote); phraseTimer.remote = null; }
@@ -248,6 +261,7 @@
       try { data = JSON.parse(evt.data); } catch { return; }
 
       if (data.type === 'ready') {
+        serverTtsReady = !!data.server_tts;
         setBadge(wsBadge, `AI: Ready (${data.num_classes} signs)`, 'ok');
         if (threshSlider && typeof data.threshold === 'number') {
           threshSlider.value = data.threshold.toFixed(2);
@@ -271,12 +285,16 @@
 
       localMs.textContent = `${data.infer_ms || 0} ms`;
 
+      if (data.guidance && data.guidance.text) {
+        top3Box.innerHTML = `<span class="t3" style="color:#fcd34d;border-color:#f59e0b">${data.guidance.text}</span>`;
+        if (speakLocalCheck.checked) speakText(data.guidance.text, 'guide', true);
+      }
+
       if (data.state === 'idle') {
         localLabel.textContent = '—';
         localConf.textContent = 'Ready';
-        localOverlay.textContent = 'Raise hands to sign...';
+        localOverlay.textContent = data.guidance ? data.guidance.text : 'Raise hands to sign...';
         localOverlay.className = 'caption-overlay';
-        top3Box.innerHTML = '';
       } else if (data.state === 'detected') {
         const nice = cleanLabel(data.current_label);
         localLabel.textContent = nice;
@@ -287,7 +305,7 @@
       } else {
         localLabel.textContent = 'Signing...';
         localConf.textContent = 'Active';
-        localOverlay.textContent = 'Recognizing sign...';
+        localOverlay.textContent = data.guidance ? data.guidance.text : 'Recognizing sign...';
         localOverlay.className = 'caption-overlay';
       }
 

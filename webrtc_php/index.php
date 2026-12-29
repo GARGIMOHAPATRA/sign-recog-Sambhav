@@ -96,6 +96,6 @@
   </section>
 
   <canvas id="captureCanvas" width="480" height="360" hidden></canvas>
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

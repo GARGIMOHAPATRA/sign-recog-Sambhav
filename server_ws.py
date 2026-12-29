@@ -26,10 +26,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from assistant_guide import VisualGuidanceCoach
 from config import CONF_THRESHOLD, COOLDOWN_SECONDS, LABELS_PATH, META_PATH, MODEL_ONNX_PATH
 from engine import SignRecognizer, serialize_overlay
+from tts_engine import OfflineTTSEngine
 
 app = FastAPI(title="ISL Offline Sign Recognition Server", version="1.0.0")
+_LOCAL_TTS: OfflineTTSEngine | None = None
+
+
+def _get_local_tts() -> OfflineTTSEngine:
+    global _LOCAL_TTS
+    if _LOCAL_TTS is None:
+        _LOCAL_TTS = OfflineTTSEngine(enabled=True, sentence_mode=False, repeat_cooldown_sec=2.0)
+        _LOCAL_TTS.wait_ready(timeout=2.0)
+    return _LOCAL_TTS
 
 # Allow XAMPP (http://localhost, http://127.0.0.1, LAN IPs) to connect cleanly
 app.add_middleware(
@@ -88,6 +99,8 @@ async def ws_recognize(ws: WebSocket):
     # Pin MediaPipe Holistic to ONE dedicated thread per connection — exact match to app_standalone.py!
     loop = asyncio.get_running_loop()
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isl-ws")
+    coach = VisualGuidanceCoach()
+    local_tts = _get_local_tts()
 
     def _create_recognizer():
         return SignRecognizer(
@@ -110,13 +123,17 @@ async def ws_recognize(ws: WebSocket):
         "num_classes": len(recognizer.labels),
         "architecture": recognizer.meta.get("architecture"),
         "threshold": recognizer.conf_threshold,
+        "server_tts": local_tts.available,
     })
 
     def _process_one(bgr_frame: np.ndarray) -> dict:
         ev, mp_res = recognizer.process_frame(bgr_frame)
+        tip = coach.update(bgr_frame, mp_res, ev.state, ev.emitted_label)
         payload = ev.to_dict()
         payload["type"] = "prediction"
         payload["landmarks"] = serialize_overlay(mp_res)
+        if tip:
+            payload["guidance"] = tip
         return payload
 
     try:
@@ -137,6 +154,7 @@ async def ws_recognize(ws: WebSocket):
                 cmd = data.get("cmd")
                 if cmd == "clear":
                     recognizer.clear_transcript()
+                    coach.reset()
                     await ws.send_json({"type": "ack", "cmd": "clear", "sentence": "", "transcript": []})
                     continue
                 if cmd == "undo":
@@ -150,7 +168,17 @@ async def ws_recognize(ws: WebSocket):
                     continue
                 if cmd == "reset":
                     await loop.run_in_executor(worker, recognizer.reset_stream)
+                    coach.reset()
                     await ws.send_json({"type": "ack", "cmd": "reset"})
+                    continue
+                if cmd == "speak":
+                    txt = str(data.get("text", "")).strip()
+                    if txt and local_tts.available:
+                        local_tts.speak_phrase(clear=False, override_text=txt)
+                    continue
+                if cmd == "stop_speak":
+                    if local_tts.available:
+                        local_tts.stop_speaking()
                     continue
                 if cmd == "set_threshold":
                     val = float(data.get("value", CONF_THRESHOLD))
