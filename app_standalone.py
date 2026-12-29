@@ -41,12 +41,21 @@ def draw_hud(frame, ev, fps: float, tts: OfflineTTSEngine, show_top3: bool = Tru
         "detected": (60, 220, 110),
     }.get(ev.state, (200, 200, 200))
 
-    label_txt = ev.current_label if ev.current_label else ("Raise hands to sign..." if ev.state == "idle" else "Analyzing...")
-    cv2.putText(frame, label_txt, (16, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.05, state_color, 2, cv2.LINE_AA)
     tts_tag = f"TTS:{'ON' if tts.enabled else 'OFF'}({'SENT' if tts.sentence_mode else 'WORD'})"
+    if ev.state == "idle":
+        label_txt = "Raise hands to sign..."
+        status_txt = f"READY | {fps:4.1f} FPS | MODE:{ev.preprocess_mode} | {tts_tag}"
+    elif ev.state == "detected":
+        label_txt = ev.current_label.replace("_", " ").upper()
+        status_txt = f"DETECTED | {fps:4.1f} FPS | MODE:{ev.preprocess_mode} | {tts_tag}"
+    else:
+        label_txt = "Recognizing..."
+        status_txt = f"SIGNING | {fps:4.1f} FPS | MODE:{ev.preprocess_mode} | {tts_tag}"
+
+    cv2.putText(frame, label_txt, (16, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, state_color, 2, cv2.LINE_AA)
     cv2.putText(
         frame,
-        f"{ev.confidence*100:4.1f}% | {ev.state.upper()} | {fps:4.1f} FPS | {ev.infer_ms:4.1f}ms | MODE:{ev.preprocess_mode} | {tts_tag}",
+        status_txt,
         (16, 65),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.46,
@@ -55,9 +64,10 @@ def draw_hud(frame, ev, fps: float, tts: OfflineTTSEngine, show_top3: bool = Tru
         cv2.LINE_AA,
     )
 
-    # Confidence progress bar
-    bar_w = int(min(1.0, max(0.0, ev.confidence)) * 180)
-    bx, by = w - 200, 18
+    # Clean visual confidence bar (green when locked, amber while signing, empty when idle)
+    bar_fill = 0.0 if ev.state == "idle" else (1.0 if ev.state == "detected" else min(0.85, max(0.15, ev.confidence)))
+    bar_w = int(bar_fill * 180)
+    bx, by = w - 200, 22
     cv2.rectangle(frame, (bx, by), (bx + 180, by + 16), (55, 62, 74), -1)
     cv2.rectangle(frame, (bx, by), (bx + bar_w, by + 16), state_color, -1)
 

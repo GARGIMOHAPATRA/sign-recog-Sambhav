@@ -154,6 +154,8 @@ class SignRecognizer:
         self.last_emit_label: Optional[str] = None
         self.last_emit_time = 0.0
         self.last_active_time = 0.0
+        self._cand_label: str = ""
+        self._cand_streak: int = 0
         self.transcript: List[Dict[str, object]] = []
         self.last_event = RecognitionEvent(preprocess_mode=self.preprocessor.cfg.mode)
 
@@ -196,12 +198,16 @@ class SignRecognizer:
         self.last_emit_label = None
         self.last_emit_time = 0.0
         self.last_active_time = 0.0
+        self._cand_label = ""
+        self._cand_streak = 0
         self.last_event = RecognitionEvent(preprocess_mode=self.preprocessor.cfg.mode)
 
     def clear_transcript(self) -> None:
         self.transcript.clear()
         self.last_emit_label = None
         self.last_emit_time = 0.0
+        self._cand_label = ""
+        self._cand_streak = 0
 
     def undo_last(self) -> None:
         if self.transcript:
@@ -236,16 +242,40 @@ class SignRecognizer:
         self.buffer.append(feat)
         self.frame_idx += 1
 
-        # Reuse previous prediction between stride frames for max FPS
-        if self.frame_idx % self.infer_stride != 0 and len(self.buffer) >= 8:
+        # Immediate hands-present check on last 3 frames -> zero ghost signs when hands are lowered!
+        cur_hands = hands_present_ratio(np.stack(list(self.buffer)[-3:], axis=0), last_n=3)
+        if cur_hands < 0.34 or len(self.buffer) < 12:
+            if now - self.last_active_time > 0.45:
+                self.prob_hist.clear()
+                self._cand_label = ""
+                self._cand_streak = 0
+            if now - self.last_active_time > MAX_IDLE_SECONDS:
+                self.last_emit_label = None
+            ev = RecognitionEvent(
+                state="idle",
+                current_label="",
+                confidence=0.0,
+                emitted_label=None,
+                top_k=[],
+                hands_ratio=cur_hands,
+                buffer_fill=min(1.0, len(self.buffer) / float(self.seq_len)),
+                transcript=list(self.transcript[-30:]),
+                preprocess_mode=self.preprocessor.cfg.mode,
+            )
+            self.last_event = ev
+            return ev, results
+
+        # Reuse previous prediction between stride frames for smooth FPS
+        if self.frame_idx % self.infer_stride != 0:
             ev = RecognitionEvent(**self.last_event.__dict__)
             ev.emitted_label = None
+            ev.hands_ratio = cur_hands
             ev.transcript = list(self.transcript[-30:])
             ev.preprocess_mode = self.preprocessor.cfg.mode
             return ev, results
 
         seq = np.stack(self.buffer, axis=0).astype(np.float32)
-        h_ratio = hands_present_ratio(seq, last_n=6)
+        h_ratio = cur_hands
         motion_e = compute_motion_energy(seq)
         buf_fill = min(1.0, len(self.buffer) / float(self.seq_len))
 
@@ -256,15 +286,6 @@ class SignRecognizer:
             transcript=list(self.transcript[-30:]),
             preprocess_mode=self.preprocessor.cfg.mode,
         )
-
-        # Gate 1: No hands visible -> idle state & clear latch after MAX_IDLE_SECONDS (never wipe buffer mid-sign)
-        if h_ratio < 0.2 or len(self.buffer) < 12:
-            if now - self.last_active_time > MAX_IDLE_SECONDS:
-                self.prob_hist.clear()
-                self.last_emit_label = None
-            ev.state = "idle"
-            self.last_event = ev
-            return ev, results
 
         self.last_active_time = now
 
@@ -287,6 +308,13 @@ class SignRecognizer:
         best_label = self.labels[best_i]
         best_prob = float(avg_probs[best_i])
 
+        # Track consecutive consistency so low threshold (0.35) speaks real signs without 1-frame noise
+        if best_label == self._cand_label:
+            self._cand_streak += 1
+        else:
+            self._cand_label = best_label
+            self._cand_streak = 1
+
         ev.current_label = best_label
         ev.confidence = best_prob
         ev.top_k = [
@@ -294,12 +322,15 @@ class SignRecognizer:
             for i in top_idx
         ]
 
-        # Continuous sign emission with confidence + cooldown debounce
-        if best_prob >= self.conf_threshold:
+        # Lock & emit immediately if confident (>= max(0.50, thr)) OR consistent 2 hits >= thr (0.35)
+        is_ready = best_prob >= self.conf_threshold and (
+            self._cand_streak >= 2 or best_prob >= max(0.50, self.conf_threshold)
+        )
+        if is_ready:
             ev.state = "detected"
             same_as_last = best_label == self.last_emit_label
             cooled_down = (now - self.last_emit_time) >= self.cooldown_sec
-            if (not same_as_last and (now - self.last_emit_time) >= 0.45) or (
+            if (not same_as_last and (now - self.last_emit_time) >= 0.40) or (
                 same_as_last and cooled_down and motion_e >= self.motion_threshold
             ):
                 ev.emitted_label = best_label

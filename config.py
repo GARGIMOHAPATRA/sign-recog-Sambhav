@@ -91,13 +91,13 @@ VEL_INDICES_START_B = OFF_FACE_RATIOS                # 395..419 (face ratios + g
 VEL_INDICES_END_B = OFF_PRESENCE
 MODEL_FEAT_DIM = BASE_FEAT_DIM + VEL_INDICES_END_A + (VEL_INDICES_END_B - VEL_INDICES_START_B)  # 756
 
-# Real-time inference defaults (exact proven baseline + clean 0.50 threshold)
+# Real-time inference defaults (responsive threshold + clean stability hold)
 INFER_STRIDE_FRAMES = 2         # Smooth hands every frame; ONNX every 2nd frame
-SMOOTH_WINDOW = 5               # Proven original moving average stability
-CONF_THRESHOLD = 0.50           # Balanced threshold (adjustable live in WebRTC slider)
-MOTION_ENERGY_THRESHOLD = 0.008 # Proven original repeated-sign gating
-COOLDOWN_SECONDS = 1.1          # Proven original debounce
-MAX_IDLE_SECONDS = 1.2          # Never drop dynamic signs mid-gesture
+SMOOTH_WINDOW = 3               # Responsive moving average
+CONF_THRESHOLD = 0.35           # Speaks/locks correct signs even at lower confidence
+MOTION_ENERGY_THRESHOLD = 0.007 # Reliable repeated-sign gating
+COOLDOWN_SECONDS = 1.0          # Avoid duplicate spam of the same sign
+MAX_IDLE_SECONDS = 1.0          # Clean reset between signs
 
 # ONNX / model artifact paths
 MODEL_ONNX_PATH = MODELS_DIR / "sign_model.onnx"

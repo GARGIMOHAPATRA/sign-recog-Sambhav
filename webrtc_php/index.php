@@ -43,12 +43,12 @@
       </div>
       <div class="stats-row">
         <div>Detected: <strong id="localLabel">—</strong></div>
-        <div>Confidence: <strong id="localConf">0%</strong></div>
+        <div>Status: <strong id="localConf">Ready</strong></div>
         <div>Latency: <strong id="localMs">0 ms</strong></div>
         <div>
           <label>Threshold
-            <input id="threshSlider" type="range" min="0.25" max="0.90" step="0.01" value="0.50" />
-            <span id="threshVal">0.50</span>
+            <input id="threshSlider" type="range" min="0.20" max="0.85" step="0.01" value="0.35" />
+            <span id="threshVal">0.35</span>
           </label>
         </div>
       </div>
@@ -96,6 +96,6 @@
   </section>
 
   <canvas id="captureCanvas" width="640" height="480" hidden></canvas>
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

@@ -248,25 +248,30 @@
 
       drawLandmarksOverlay(data.landmarks);
 
-      const pct = Math.round((data.confidence || 0) * 100);
-      localLabel.textContent = data.current_label || '—';
-      localConf.textContent = `${pct}%`;
       localMs.textContent = `${data.infer_ms || 0} ms`;
 
       if (data.state === 'idle') {
+        localLabel.textContent = '—';
+        localConf.textContent = 'Ready';
         localOverlay.textContent = 'Raise hands to sign...';
         localOverlay.className = 'caption-overlay';
+        top3Box.innerHTML = '';
+      } else if (data.state === 'detected') {
+        const nice = cleanLabel(data.current_label);
+        localLabel.textContent = nice;
+        localConf.textContent = 'Locked';
+        localOverlay.textContent = nice;
+        localOverlay.className = 'caption-overlay active';
+        top3Box.innerHTML = '';
       } else {
-        localOverlay.textContent = `${data.current_label || '...'} (${pct}%)`;
-        localOverlay.className = data.state === 'detected' ? 'caption-overlay active' : 'caption-overlay';
+        localLabel.textContent = 'Signing...';
+        localConf.textContent = 'Active';
+        localOverlay.textContent = 'Recognizing sign...';
+        localOverlay.className = 'caption-overlay';
       }
 
-      top3Box.innerHTML = (data.top_k || [])
-        .map((k) => `<span class="t3">${k.label} ${Math.round(k.prob * 100)}%</span>`)
-        .join('');
-
       if (data.emitted_label) {
-        transcriptItems.push({ source: 'local', label: data.emitted_label, prob: data.confidence });
+        transcriptItems.push({ source: 'local', label: cleanLabel(data.emitted_label), prob: data.confidence });
         renderTranscript();
         queueSpeechForSign(data.emitted_label, 'local');
         saveCaptionDb(myId, data.emitted_label, data.confidence);
@@ -310,9 +315,9 @@
           }
         },
         'image/jpeg',
-        0.85
+        0.80
       );
-    }, 50);
+    }, 40);
   }
 
   function stopFrameLoop() {
@@ -347,7 +352,7 @@
       try {
         const msg = JSON.parse(evt.data);
         if (msg.type === 'caption' && msg.label) {
-          remoteOverlay.textContent = `${msg.label} (${Math.round((msg.confidence || 0) * 100)}%)`;
+          remoteOverlay.textContent = cleanLabel(msg.label);
           remoteOverlay.className = 'caption-overlay active';
           transcriptItems.push({ source: 'remote', label: msg.label, prob: msg.confidence });
           renderTranscript();
