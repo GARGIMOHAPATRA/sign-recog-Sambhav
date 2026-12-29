@@ -116,10 +116,18 @@
       return;
     }
     lastSpoken[source] = { text: clean, ts: now };
-    const u = new SpeechSynthesisUtterance(clean);
-    u.rate = 1.02;
-    u.lang = 'en-IN';
-    window.speechSynthesis.speak(u);
+    try {
+      if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+      const u = new SpeechSynthesisUtterance(clean);
+      const voices = window.speechSynthesis.getVoices() || [];
+      const localVoice =
+        voices.find((v) => v.localService && /en-IN/i.test(v.lang)) ||
+        voices.find((v) => v.localService && /^en/i.test(v.lang)) ||
+        voices.find((v) => /^en/i.test(v.lang));
+      if (localVoice) u.voice = localVoice;
+      u.rate = 1.02;
+      window.speechSynthesis.speak(u);
+    } catch (_) {}
   }
 
   function stopSpeech() {
@@ -212,6 +220,9 @@
     await localVideo.play();
   }
 
+  let frameLoopActive = false;
+  let lastSendTs = 0;
+
   function connectAI() {
     if (ws && ws.readyState === WebSocket.OPEN) return;
     ws = new WebSocket(wsInput.value.trim() || defaultWs);
@@ -221,19 +232,27 @@
     ws.onopen = () => {
       setBadge(wsBadge, 'AI: Ready', 'ok');
       waitingForReply = false;
-      if (preprocessSelect) {
+      // Only send set_preprocess if user explicitly selected non-default mode
+      if (preprocessSelect && preprocessSelect.value !== 'normal') {
         ws.send(JSON.stringify({ cmd: 'set_preprocess', value: preprocessSelect.value }));
+      }
+      // Sync slider value only if user adjusted it from default
+      if (threshSlider && parseFloat(threshSlider.value) !== 0.35) {
+        ws.send(JSON.stringify({ cmd: 'set_threshold', value: parseFloat(threshSlider.value) }));
       }
       startFrameLoop();
     };
 
     ws.onmessage = (evt) => {
-      waitingForReply = false;
       let data;
       try { data = JSON.parse(evt.data); } catch { return; }
 
       if (data.type === 'ready') {
         setBadge(wsBadge, `AI: Ready (${data.num_classes} signs)`, 'ok');
+        if (threshSlider && typeof data.threshold === 'number') {
+          threshSlider.value = data.threshold.toFixed(2);
+          threshVal.textContent = data.threshold.toFixed(2);
+        }
         return;
       }
       if (data.type === 'ack') {
@@ -246,6 +265,8 @@
       }
       if (data.type !== 'prediction') return;
 
+      // Immediately pipeline next frame as soon as this prediction finishes (zero polling lag!)
+      waitingForReply = false;
       drawLandmarksOverlay(data.landmarks);
 
       localMs.textContent = `${data.infer_ms || 0} ms`;
@@ -284,6 +305,8 @@
           }));
         }
       }
+
+      if (frameLoopActive) sendNextFrame();
     };
 
     ws.onerror = () => setBadge(wsBadge, 'AI: Error (is server_ws running?)', 'err');
@@ -293,34 +316,53 @@
     };
   }
 
-  function startFrameLoop() {
-    stopFrameLoop();
-    // Send crisp 640px JPEG frames (quality 0.85) with backpressure so finger/face detail matches standalone mode
-    captureTimer = setInterval(() => {
-      if (!ws || ws.readyState !== WebSocket.OPEN || !localVideo.videoWidth || waitingForReply) return;
-      const targetW = 640;
-      const targetH = Math.round(targetW * (localVideo.videoHeight / localVideo.videoWidth));
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-      ctx.drawImage(localVideo, 0, 0, canvas.width, canvas.height);
-      waitingForReply = true;
-      canvas.toBlob(
-        (blob) => {
-          if (blob && ws && ws.readyState === WebSocket.OPEN) {
-            blob.arrayBuffer().then((buf) => ws.send(buf));
+  function sendNextFrame() {
+    if (!frameLoopActive || !ws || ws.readyState !== WebSocket.OPEN || waitingForReply) return;
+    if (!localVideo.videoWidth || localVideo.readyState < 2) return;
+    const targetW = 480; // Exact match to training extraction & standalone SignRecognizer default!
+    const targetH = Math.round(targetW * (localVideo.videoHeight / localVideo.videoWidth));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.drawImage(localVideo, 0, 0, canvas.width, canvas.height);
+    waitingForReply = true;
+    lastSendTs = Date.now();
+    canvas.toBlob(
+      (blob) => {
+        if (!blob || !ws || ws.readyState !== WebSocket.OPEN) {
+          waitingForReply = false;
+          return;
+        }
+        blob.arrayBuffer().then((buf) => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(buf);
           } else {
             waitingForReply = false;
           }
-        },
-        'image/jpeg',
-        0.80
-      );
-    }, 40);
+        }).catch(() => { waitingForReply = false; });
+      },
+      'image/jpeg',
+      0.82
+    );
+  }
+
+  function startFrameLoop() {
+    stopFrameLoop();
+    frameLoopActive = true;
+    sendNextFrame();
+    // Lightweight watchdog restarts capture if video wasn't ready initially or a frame stalled
+    captureTimer = setInterval(() => {
+      if (!frameLoopActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+      if (waitingForReply && (Date.now() - lastSendTs) > 800) {
+        waitingForReply = false;
+      }
+      if (!waitingForReply) sendNextFrame();
+    }, 100);
   }
 
   function stopFrameLoop() {
+    frameLoopActive = false;
     if (captureTimer) { clearInterval(captureTimer); captureTimer = null; }
     waitingForReply = false;
   }

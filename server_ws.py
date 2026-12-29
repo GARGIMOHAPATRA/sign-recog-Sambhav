@@ -83,18 +83,24 @@ async def labels():
 @app.websocket("/ws/recognize")
 async def ws_recognize(ws: WebSocket):
     await ws.accept()
-    try:
-        # Dedicated recognizer per WebSocket connection keeps rolling buffers isolated
-        recognizer = SignRecognizer(
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Pin MediaPipe Holistic to ONE dedicated thread per connection — exact match to app_standalone.py!
+    loop = asyncio.get_running_loop()
+    worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isl-ws")
+
+    def _create_recognizer():
+        return SignRecognizer(
             conf_threshold=CONF_THRESHOLD,
-            smooth_window=3,
             cooldown_sec=COOLDOWN_SECONDS,
-            infer_stride=1,
-            max_width=640,
             ort_threads=4,
             preprocess_mode="normal",
         )
+
+    try:
+        recognizer = await loop.run_in_executor(worker, _create_recognizer)
     except FileNotFoundError as e:
+        worker.shutdown(wait=False)
         await ws.send_json({"error": str(e)})
         await ws.close(code=1011)
         return
@@ -105,6 +111,13 @@ async def ws_recognize(ws: WebSocket):
         "architecture": recognizer.meta.get("architecture"),
         "threshold": recognizer.conf_threshold,
     })
+
+    def _process_one(bgr_frame: np.ndarray) -> dict:
+        ev, mp_res = recognizer.process_frame(bgr_frame)
+        payload = ev.to_dict()
+        payload["type"] = "prediction"
+        payload["landmarks"] = serialize_overlay(mp_res)
+        return payload
 
     try:
         while True:
@@ -136,12 +149,12 @@ async def ws_recognize(ws: WebSocket):
                     })
                     continue
                 if cmd == "reset":
-                    recognizer.reset_stream()
+                    await loop.run_in_executor(worker, recognizer.reset_stream)
                     await ws.send_json({"type": "ack", "cmd": "reset"})
                     continue
                 if cmd == "set_threshold":
                     val = float(data.get("value", CONF_THRESHOLD))
-                    recognizer.conf_threshold = float(np.clip(val, 0.25, 0.95))
+                    recognizer.conf_threshold = float(np.clip(val, 0.15, 0.95))
                     await ws.send_json({
                         "type": "ack",
                         "cmd": "set_threshold",
@@ -149,8 +162,8 @@ async def ws_recognize(ws: WebSocket):
                     })
                     continue
                 if cmd == "set_preprocess":
-                    mode = str(data.get("value", "bg_isolate"))
-                    active_mode = recognizer.set_preprocess_mode(mode)
+                    mode = str(data.get("value", "normal"))
+                    active_mode = await loop.run_in_executor(worker, recognizer.set_preprocess_mode, mode)
                     await ws.send_json({
                         "type": "ack",
                         "cmd": "set_preprocess",
@@ -170,17 +183,17 @@ async def ws_recognize(ws: WebSocket):
             if frame is None:
                 continue
 
-            # Offload CPU inference to threadpool so async event loop stays snappy
-            ev, mp_res = await asyncio.to_thread(recognizer.process_frame, frame)
-            payload = ev.to_dict()
-            payload["type"] = "prediction"
-            payload["landmarks"] = serialize_overlay(mp_res)
+            payload = await loop.run_in_executor(worker, _process_one, frame)
             await ws.send_json(payload)
 
     except WebSocketDisconnect:
         pass
     finally:
-        recognizer.close()
+        try:
+            await loop.run_in_executor(worker, recognizer.close)
+        except Exception:
+            pass
+        worker.shutdown(wait=False)
 
 
 # ── Built-in Offline WebRTC Signaling Relay (for instant testing without XAMPP) ─

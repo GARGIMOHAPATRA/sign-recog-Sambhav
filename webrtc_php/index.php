@@ -95,7 +95,7 @@
     <div id="historyBox" class="history-box"></div>
   </section>
 
-  <canvas id="captureCanvas" width="640" height="480" hidden></canvas>
-  <script src="app.js?v=9"></script>
+  <canvas id="captureCanvas" width="480" height="360" hidden></canvas>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
